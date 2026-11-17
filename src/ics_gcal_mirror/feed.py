@@ -1,8 +1,8 @@
 """Reading the feed: the published Outlook calendar, as ICS text."""
 
 import logging
-from dataclasses import dataclass
-from datetime import date, datetime
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime
 from typing import Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -46,6 +46,19 @@ class FeedEvent:
     organizer: str
     attendees: tuple[str, ...]
     """Names (or addresses) of the attendees other than the organizer."""
+    recurrence: tuple[str, ...] = ()
+    """For a series: its RRULE and EXDATE lines, in the form Google takes them. Empty for a
+    one-off event."""
+    changed: tuple[FeedOccurrence, ...] = ()
+    """For a series: the occurrences the organizer moved or edited on their own."""
+
+
+@dataclass(frozen=True)
+class FeedOccurrence:
+    """An occurrence of a series as the feed publishes it on its own."""
+
+    original_start: datetime | date
+    event: FeedEvent
 
 
 @dataclass(frozen=True)
@@ -69,29 +82,137 @@ def parse_feed(text: str) -> ParsedFeed:
     except ValueError as error:
         raise FeedError(f"The feed doesn't parse: {error}") from error
 
-    events: list[FeedEvent] = []
+    by_uid: dict[str, list[icalendar.Event]] = {}
     untranslatable: list[str] = []
     for component in cal.events:
+        if "UID" not in component:
+            _report(untranslatable, _label(component), "it has no UID")
+        else:
+            by_uid.setdefault(_text(component, "UID"), []).append(component)
+
+    events: list[FeedEvent] = []
+    for uid, components in by_uid.items():
+        masters = [c for c in components if "RECURRENCE-ID" not in c]
+        changed = [c for c in components if "RECURRENCE-ID" in c]
         try:
-            event = _feed_event(component)
+            if len(masters) > 1:
+                raise _Untranslatable("the feed has more than one event with this UID")
+            if masters:
+                event = _series_or_one_off(masters[0], changed)
+                if event is not None:
+                    events.append(event)
+            else:
+                # Occurrences without their series, e.g. when only invited to one of them.
+                events.extend(_orphan_occurrences(uid, changed))
         except _Untranslatable as reason:
-            label = _label(component)
-            log.warning("Can't mirror feed event %s: %s", label, reason)
-            untranslatable.append(label)
-            continue
-        if event is not None:
-            events.append(event)
+            _report(untranslatable, uid, str(reason))
     return ParsedFeed(events, untranslatable, component_count=len(cal.events))
 
 
-def _feed_event(component: icalendar.Event) -> FeedEvent | None:
-    """The one-off feed event, or None for a series or a cancelled event."""
-    if "UID" not in component:
-        raise _Untranslatable("it has no UID")
-    if "RRULE" in component or "RECURRENCE-ID" in component:
+def _report(untranslatable: list[str], label: str, reason: str) -> None:
+    log.warning("Can't mirror feed event %s: %s", label, reason)
+    untranslatable.append(label)
+
+
+def _series_or_one_off(master: icalendar.Event, changed: list[icalendar.Event]) -> FeedEvent | None:
+    """The feed event for a VEVENT and its changed occurrences, or None when it is cancelled."""
+    if _is_cancelled(master):
         return None
-    if _text(component, "STATUS").upper() == "CANCELLED":
-        return None
+    event = _feed_event(master, feed_id=_text(master, "UID"))
+    if "RRULE" not in master:
+        if changed:
+            raise _Untranslatable("it has changed occurrences but no repeat rule")
+        return event
+    if "RDATE" in master:
+        raise _Untranslatable("it repeats on extra dates (RDATE), which isn't supported")
+    if isinstance(event.start, datetime) and event.time_zone is None:
+        raise _Untranslatable("a series needs a time zone Google knows")
+
+    cancelled = [_original_start(c, event) for c in changed if _is_cancelled(c)]
+    occurrences = tuple(
+        FeedOccurrence(_original_start(c, event), _feed_event(c, feed_id=event.feed_id))
+        for c in changed
+        if not _is_cancelled(c)
+    )
+    return replace(
+        event,
+        recurrence=_recurrence(master, event, cancelled),
+        changed=occurrences,
+    )
+
+
+def _orphan_occurrences(uid: str, changed: list[icalendar.Event]) -> list[FeedEvent]:
+    events: list[FeedEvent] = []
+    for component in changed:
+        if _is_cancelled(component):
+            continue
+        original = component.decoded("RECURRENCE-ID")
+        events.append(_feed_event(component, feed_id=f"{uid}/{_utc_basic(original)}"))
+    return events
+
+
+def _recurrence(
+    master: icalendar.Event, event: FeedEvent, cancelled: list[datetime | date]
+) -> tuple[str, ...]:
+    rules = master["RRULE"]
+    if isinstance(rules, list):
+        raise _Untranslatable("it has more than one repeat rule")
+    rule = icalendar.vRecur(rules)
+    until = rule.get("UNTIL")
+    if until:
+        rule["UNTIL"] = [_until_utc(value, event) for value in until]
+    lines = [f"RRULE:{rule.to_ical().decode()}"]
+
+    raw: object = master.get("EXDATE", [])
+    exdate_props: list[object] = raw if isinstance(raw, list) else [raw]  # pyright: ignore[reportUnknownVariableType]
+    excluded = {
+        _normalized_start(d.dt, event) for prop in exdate_props for d in getattr(prop, "dts", [])
+    } | set(cancelled)
+    if excluded:
+        if isinstance(event.start, datetime):
+            values = sorted(_utc_basic(d) for d in excluded)
+            lines.append("EXDATE:" + ",".join(values))
+        else:
+            values = sorted(d.strftime("%Y%m%d") for d in excluded)
+            lines.append("EXDATE;VALUE=DATE:" + ",".join(values))
+    return tuple(lines)
+
+
+def _until_utc(value: object, event: FeedEvent) -> object:
+    if isinstance(value, datetime):
+        if value.tzinfo is None and isinstance(event.start, datetime):
+            value = value.replace(tzinfo=event.start.tzinfo)
+        return value.astimezone(UTC) if value.tzinfo is not None else value
+    return value
+
+
+def _original_start(component: icalendar.Event, series: FeedEvent) -> datetime | date:
+    return _normalized_start(component.decoded("RECURRENCE-ID"), series)
+
+
+def _normalized_start(value: datetime | date, series: FeedEvent) -> datetime | date:
+    """An occurrence's start in the series' own form: a date for an all-day series, else a
+    moment in the series' time zone."""
+    if not isinstance(series.start, datetime):
+        return value.date() if isinstance(value, datetime) else value
+    if not isinstance(value, datetime):
+        raise _Untranslatable("an occurrence of a timed series is given as a date")
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=series.start.tzinfo)
+    return value.astimezone(series.start.tzinfo)
+
+
+def _utc_basic(value: datetime | date) -> str:
+    if isinstance(value, datetime):
+        return value.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+    return value.strftime("%Y%m%d")
+
+
+def _is_cancelled(component: icalendar.Event) -> bool:
+    return _text(component, "STATUS").upper() == "CANCELLED"
+
+
+def _feed_event(component: icalendar.Event, *, feed_id: str) -> FeedEvent:
     try:
         start, end = component.start, component.end
     except icalendar.IncompleteComponent as error:
@@ -107,7 +228,7 @@ def _feed_event(component: icalendar.Event) -> FeedEvent | None:
     busy_status = _text(component, "X-MICROSOFT-CDO-BUSYSTATUS").upper()
     organizer = _person(component.get("ORGANIZER"))
     return FeedEvent(
-        feed_id=_text(component, "UID"),
+        feed_id=feed_id,
         title=_text(component, "SUMMARY"),
         start=start,
         end=end,

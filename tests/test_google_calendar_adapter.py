@@ -142,3 +142,20 @@ def test_retries_give_up_after_five_attempts() -> None:
 
     assert len(session.requests) == 5
     assert sleeps == [1, 2, 4, 8]
+
+
+def test_an_occurrence_is_looked_up_by_its_original_start() -> None:
+    session = FakeSession(FakeResponse(200, {"items": [{"id": "s_20270118T090000Z"}]}))
+
+    found = calendar(session).occurrence("s", {"dateTime": "2027-01-18T10:00:00+01:00"})
+
+    assert found is not None and found.get("id") == "s_20270118T090000Z"
+    request = session.requests[0]
+    assert request["url"] == f"{EVENTS_URL}/s/instances"
+    assert request["params"]["originalStart"] == "2027-01-18T10:00:00+01:00"
+
+
+def test_an_occurrence_the_rule_does_not_produce_is_none() -> None:
+    session = FakeSession(FakeResponse(200, {"items": []}))
+
+    assert calendar(session).occurrence("s", {"date": "2027-01-18"}) is None

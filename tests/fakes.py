@@ -1,24 +1,38 @@
 """In-memory stand-ins for the feed and the Google Calendar API.
 
 The fake calendar behaves like Google Calendar API v3 where the sync can tell:
-it assigns ids, defaults reminders to the calendar's defaults, echoes
-date-times in the calendar's own time zone (so the sync can't rely on string
-equality), leaves out fields at their default values (opaque transparency,
-default visibility, empty strings) as API responses do, merges
-`extendedProperties` on patch and replaces other top-level fields, and keeps
-events the user created alongside the mirrored ones.
+
+- It assigns ids, defaults reminders to the calendar's defaults, and echoes
+  date-times in the calendar's own time zone, so the sync can't rely on string
+  equality.
+- Like API responses, it leaves out fields at their default values (opaque
+  transparency, default visibility, empty strings).
+- A patch merges `extendedProperties` and replaces other top-level fields.
+- Events the user created sit alongside the mirrored ones.
+- Recurring events: occurrences are addressed by the series id and their
+  original start (the `instances` call). Patching one turns it into a changed
+  occurrence that is listed on its own, with `recurringEventId` and
+  `originalStartTime`, as a full copy that doesn't follow later changes to the
+  series. Deleting the series deletes its changed occurrences.
+- When a series' rule or time changes, its changed occurrences survive while
+  the new rule still produces their original start, and are dropped otherwise.
+  This is assumed from the API docs until `scripts/probe_google.py series` has
+  measured it (docs/probes.md).
 """
 
 import copy
-from datetime import datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from ics_gcal_mirror.google_calendar import Event
+from dateutil.rrule import rruleset, rrulestr
+
+from ics_gcal_mirror.google_calendar import Event, EventDateTime
 
 CALENDAR_TIME_ZONE = ZoneInfo("Europe/Vienna")
 
 type Resource = dict[str, Any]
+type When = datetime | date
 
 
 class StaticFeed:
@@ -46,8 +60,14 @@ class FakeCalendar:
         self.writes += 1
         return cast(Event, self._store_new(dict(body)))
 
+    def occurrence(self, series_id: str, original_start: EventDateTime) -> Event | None:
+        found = self._occurrence(series_id, _when(dict(original_start)))
+        return None if found is None else cast(Event, copy.deepcopy(found))
+
     def patch(self, event_id: str, body: Event) -> Event:
         self.writes += 1
+        if event_id not in self.events:
+            self._materialize(event_id)
         event = self.events[event_id]
         changes: Resource = copy.deepcopy(dict(body))
         for key, value in changes.items():
@@ -57,6 +77,8 @@ class FakeCalendar:
             else:
                 event[key] = value
         _normalize(event)
+        if "recurrence" in event and {"recurrence", "start"} & set(changes):
+            self._drop_occurrences_the_rule_no_longer_produces(event_id)
         return cast(Event, copy.deepcopy(event))
 
     def delete(self, event_id: str) -> None:
@@ -64,6 +86,8 @@ class FakeCalendar:
         if event_id not in self.events:
             raise KeyError(event_id)
         del self.events[event_id]
+        for changed in self._changed_occurrences(event_id):
+            del self.events[changed["id"]]
 
     # --- what the user does in Google Calendar ---
 
@@ -71,18 +95,35 @@ class FakeCalendar:
         return self._store_new(body)["id"]
 
     def user_edit(self, event_id: str, body: Resource) -> None:
+        if event_id not in self.events:
+            self._materialize(event_id)
         self.events[event_id].update(copy.deepcopy(body))
         _normalize(self.events[event_id])
 
     # --- inspection ---
 
     def mirrored(self) -> list[Resource]:
-        return [e for e in self.events.values() if _feed_id(e) is not None]
+        """Mirrored one-off events and series, without changed occurrences."""
+        return [
+            e
+            for e in self.events.values()
+            if _feed_id(e) is not None and "recurringEventId" not in e
+        ]
 
     def by_feed_id(self, feed_id: str) -> Resource:
-        matches = [e for e in self.events.values() if _feed_id(e) == feed_id]
+        matches = [e for e in self.mirrored() if _feed_id(e) == feed_id]
         assert len(matches) == 1, f"expected one event with feed ID {feed_id}, got {len(matches)}"
         return matches[0]
+
+    def occurrence_at(self, series_id: str, original_start: When) -> Resource | None:
+        """The occurrence as Google shows it, changed or not; None if the series has none."""
+        found = self._occurrence(series_id, original_start)
+        return None if found is None else copy.deepcopy(found)
+
+    def changed_occurrences(self, series_id: str) -> list[Resource]:
+        return self._changed_occurrences(series_id)
+
+    # --- internals ---
 
     def _store_new(self, body: Resource) -> Resource:
         event = copy.deepcopy(body)
@@ -93,6 +134,96 @@ class FakeCalendar:
         _normalize(event)
         self.events[event["id"]] = event
         return copy.deepcopy(event)
+
+    def _changed_occurrences(self, series_id: str) -> list[Resource]:
+        return [e for e in self.events.values() if e.get("recurringEventId") == series_id]
+
+    def _occurrence(self, series_id: str, original_start: When) -> Resource | None:
+        for changed in self._changed_occurrences(series_id):
+            if _when(changed["originalStartTime"]) == original_start:
+                return changed
+        series = self.events.get(series_id)
+        if series is None or "recurrence" not in series or not _produces(series, original_start):
+            return None
+        return _instance(series, original_start)
+
+    def _materialize(self, instance_id: str) -> None:
+        series_id, _, stamp = instance_id.rpartition("_")
+        series = self.events.get(series_id)
+        if series is None:
+            raise KeyError(instance_id)
+        original = _parse_stamp(stamp, series)
+        if not _produces(series, original):
+            raise KeyError(instance_id)
+        self.events[instance_id] = _instance(series, original)
+
+    def _drop_occurrences_the_rule_no_longer_produces(self, series_id: str) -> None:
+        series = self.events[series_id]
+        for changed in self._changed_occurrences(series_id):
+            if not _produces(series, _when(changed["originalStartTime"])):
+                del self.events[changed["id"]]
+
+
+def _instance(series: Resource, original_start: When) -> Resource:
+    instance = {k: copy.deepcopy(v) for k, v in series.items() if k != "recurrence"}
+    duration = _when(series["end"]) - _when(series["start"])  # type: ignore[operator]
+    instance["id"] = f"{series['id']}_{_stamp(original_start)}"
+    instance["recurringEventId"] = series["id"]
+    instance["originalStartTime"] = _edt(original_start, series)
+    instance["start"] = _edt(original_start, series)
+    instance["end"] = _edt(original_start + duration, series)
+    _normalize(instance)
+    return instance
+
+
+def _produces(series: Resource, original_start: When) -> bool:
+    rule = _rule(series)
+    if isinstance(original_start, datetime):
+        moment = original_start.astimezone(_zone(series))
+        window = (moment - timedelta(seconds=1), moment + timedelta(seconds=1))
+        return moment in rule.between(*window, inc=True)
+    midnight = datetime.combine(original_start, datetime.min.time())
+    return midnight in rule.between(midnight, midnight, inc=True)
+
+
+def _rule(series: Resource) -> rruleset:
+    start = _when(series["start"])
+    dtstart = (
+        start.astimezone(_zone(series))
+        if isinstance(start, datetime)
+        else datetime.combine(start, datetime.min.time())
+    )
+    return cast(rruleset, rrulestr("\n".join(series["recurrence"]), dtstart=dtstart, forceset=True))
+
+
+def _zone(series: Resource) -> ZoneInfo:
+    return ZoneInfo(series["start"].get("timeZone", "UTC"))
+
+
+def _stamp(value: When) -> str:
+    if isinstance(value, datetime):
+        return value.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+    return value.strftime("%Y%m%d")
+
+
+def _parse_stamp(stamp: str, series: Resource) -> When:
+    if "T" in stamp:
+        moment = datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+        return moment.astimezone(_zone(series))
+    return datetime.strptime(stamp, "%Y%m%d").date()
+
+
+def _edt(value: When, series: Resource) -> Resource:
+    if isinstance(value, datetime):
+        zone = _zone(series)
+        return {"dateTime": value.astimezone(zone).isoformat(), "timeZone": str(zone)}
+    return {"date": value.isoformat()}
+
+
+def _when(value: Resource) -> When:
+    if "dateTime" in value:
+        return datetime.fromisoformat(value["dateTime"])
+    return date.fromisoformat(value["date"])
 
 
 def _feed_id(event: Resource) -> str | None:
@@ -109,11 +240,7 @@ def _normalize(event: Resource) -> None:
     for key in ("summary", "location", "description"):
         if event.get(key) == "":
             del event[key]
-    _normalize_times(event)
-
-
-def _normalize_times(event: Resource) -> None:
-    for key in ("start", "end"):
+    for key in ("start", "end", "originalStartTime"):
         value = event.get(key)
         if value and "dateTime" in value:
             moment = datetime.fromisoformat(value["dateTime"]).astimezone(CALENDAR_TIME_ZONE)

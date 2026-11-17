@@ -1,11 +1,13 @@
 """How a feed event looks as a mirrored event, and reading mirrored events back."""
 
-from dataclasses import dataclass, fields
+from collections.abc import Iterable
+from dataclasses import dataclass, field, fields, replace
 from datetime import date, datetime
 
 from ics_gcal_mirror import notes
 from ics_gcal_mirror.feed import FeedEvent
 from ics_gcal_mirror.google_calendar import Event, EventDateTime
+from ics_gcal_mirror.recurrence import same_recurrence
 
 FEED_ID_PROPERTY = "feedId"
 
@@ -25,50 +27,52 @@ class FeedOwnedFields:
     status: str
     transparency: str
     visibility: str
+    recurrence: tuple[str, ...]
+    """A series' RRULE and EXDATE lines; empty for one-off events and occurrences."""
 
 
 @dataclass(frozen=True)
 class MirroredEvent:
+    """A mirrored one-off event or series, or a changed occurrence of a series."""
+
     event_id: str
-    feed_id: str
     fields: FeedOwnedFields
     description: str
 
 
-def new_event(feed_event: FeedEvent) -> Event:
-    """The body that creates the mirrored event for a feed event."""
-    body = _body(_desired(feed_event), _ALL_FIELDS)
-    body["description"] = notes.description(notes.feed_part(feed_event), "")
-    body["reminders"] = {"useDefault": True}
-    body["extendedProperties"] = {"private": {FEED_ID_PROPERTY: feed_event.feed_id}}
-    return body
+@dataclass(frozen=True)
+class Mirror:
+    """What the mirror calendar holds, read once per cycle."""
+
+    by_feed_id: dict[str, MirroredEvent] = field(default_factory=dict[str, MirroredEvent])
+    changed_occurrences: dict[str, dict[When, MirroredEvent]] = field(
+        default_factory=dict[str, dict[When, MirroredEvent]]
+    )
+    """By series event id, then original start."""
 
 
-def feed_owned_changes(current: MirroredEvent, feed_event: FeedEvent) -> Event:
-    """A patch with the feed-owned fields that differ from the feed event; empty if none.
-    Personal fields are never part of it; the notes in the description are kept."""
-    desired = _desired(feed_event)
-    differing = {
-        name for name in _ALL_FIELDS if getattr(current.fields, name) != getattr(desired, name)
-    }
-    if "start" in differing or "end" in differing or "time_zone" in differing:
-        differing |= {"start", "end", "time_zone"}  # Google wants both ends in the same form
-    body = _body(desired, differing)
-    wanted = notes.description(notes.feed_part(feed_event), notes.notes_of(current.description))
-    if not notes.same_description(current.description, wanted):
-        body["description"] = wanted
-    return body
+def read_mirror(events: Iterable[Event]) -> Mirror:
+    """Mirrored events by feed ID, and changed occurrences by series and original start.
+    Events without a feed ID are the user's own and are left out."""
+    mirror = Mirror()
+    for event in events:
+        if FEED_ID_PROPERTY not in event.get("extendedProperties", {}).get("private", {}):
+            continue
+        series_id = event.get("recurringEventId")
+        if series_id is not None:
+            original = _read_time(event.get("originalStartTime", {}))
+            if original is not None:
+                mirror.changed_occurrences.setdefault(series_id, {})[original] = read_event(event)
+        else:
+            feed_id = event.get("extendedProperties", {}).get("private", {})[FEED_ID_PROPERTY]
+            mirror.by_feed_id[feed_id] = read_event(event)
+    return mirror
 
 
-def read_mirrored(event: Event) -> MirroredEvent | None:
-    """The mirrored event, or None for an event without a feed ID (the user's own)."""
-    feed_id = event.get("extendedProperties", {}).get("private", {}).get(FEED_ID_PROPERTY)
-    if feed_id is None:
-        return None
+def read_event(event: Event) -> MirroredEvent:
     start = event.get("start", {})
     return MirroredEvent(
         event_id=event.get("id", ""),
-        feed_id=feed_id,
         fields=FeedOwnedFields(
             title=event.get("summary", ""),
             location=event.get("location", ""),
@@ -78,9 +82,74 @@ def read_mirrored(event: Event) -> MirroredEvent | None:
             status=event.get("status", "confirmed"),
             transparency=event.get("transparency", "opaque"),
             visibility=event.get("visibility", "default"),
+            recurrence=tuple(event.get("recurrence", [])),
         ),
         description=event.get("description", ""),
     )
+
+
+def desired_fields(feed_event: FeedEvent) -> FeedOwnedFields:
+    return FeedOwnedFields(
+        title=feed_event.title,
+        location=feed_event.location,
+        start=feed_event.start,
+        end=feed_event.end,
+        time_zone=feed_event.time_zone,
+        status="tentative" if feed_event.tentative else "confirmed",
+        transparency="transparent" if feed_event.free else "opaque",
+        visibility="private" if feed_event.private else "default",
+        recurrence=feed_event.recurrence,
+    )
+
+
+def occurrence_fields(series: FeedEvent, original_start: When) -> FeedOwnedFields:
+    """The fields an occurrence that wasn't changed on its own has: the series', at its date."""
+    duration = series.end - series.start  # type: ignore[operator]
+    return replace(
+        desired_fields(series),
+        start=original_start,
+        end=original_start + duration,
+        recurrence=(),
+    )
+
+
+def new_event(feed_event: FeedEvent) -> Event:
+    """The body that creates the mirrored event for a feed event."""
+    names = _ALL_FIELDS if feed_event.recurrence else _ALL_FIELDS - {"recurrence"}
+    body = _body(desired_fields(feed_event), names)
+    body["description"] = notes.description(notes.feed_part(feed_event), "")
+    body["reminders"] = {"useDefault": True}
+    body["extendedProperties"] = {"private": {FEED_ID_PROPERTY: feed_event.feed_id}}
+    return body
+
+
+def changes(current: MirroredEvent, desired: FeedOwnedFields, feed_part: str) -> Event:
+    """A patch with the feed-owned fields that differ from the desired ones; empty if none.
+    Personal fields are never part of it; the notes in the description are kept."""
+    have = current.fields
+    differing = {
+        name
+        for name in _ALL_FIELDS - {"recurrence"}
+        if getattr(have, name) != getattr(desired, name)
+    }
+    if not same_recurrence(have.recurrence, desired.recurrence):
+        differing.add("recurrence")
+    if differing & {"start", "end", "time_zone"}:
+        differing |= {"start", "end", "time_zone"}  # Google wants both ends in the same form
+    body = _body(desired, differing)
+    wanted = notes.description(feed_part, notes.notes_of(current.description))
+    if not notes.same_description(current.description, wanted):
+        body["description"] = wanted
+    return body
+
+
+def write_time(when: When, time_zone: str | None) -> EventDateTime:
+    if not isinstance(when, datetime):
+        return {"date": when.isoformat()}
+    value: EventDateTime = {"dateTime": when.isoformat()}
+    if time_zone:
+        value["timeZone"] = time_zone
+    return value
 
 
 def has_ended(end: When | None, now: datetime) -> bool:
@@ -96,19 +165,6 @@ def has_ended(end: When | None, now: datetime) -> bool:
 _ALL_FIELDS = frozenset(f.name for f in fields(FeedOwnedFields))
 
 
-def _desired(feed_event: FeedEvent) -> FeedOwnedFields:
-    return FeedOwnedFields(
-        title=feed_event.title,
-        location=feed_event.location,
-        start=feed_event.start,
-        end=feed_event.end,
-        time_zone=feed_event.time_zone,
-        status="tentative" if feed_event.tentative else "confirmed",
-        transparency="transparent" if feed_event.free else "opaque",
-        visibility="private" if feed_event.private else "default",
-    )
-
-
 def _body(desired: FeedOwnedFields, names: frozenset[str] | set[str]) -> Event:
     body: Event = {}
     if "title" in names:
@@ -116,25 +172,18 @@ def _body(desired: FeedOwnedFields, names: frozenset[str] | set[str]) -> Event:
     if "location" in names:
         body["location"] = desired.location
     if "start" in names and desired.start is not None:
-        body["start"] = _write_time(desired.start, desired.time_zone)
+        body["start"] = write_time(desired.start, desired.time_zone)
     if "end" in names and desired.end is not None:
-        body["end"] = _write_time(desired.end, desired.time_zone)
+        body["end"] = write_time(desired.end, desired.time_zone)
     if "status" in names:
         body["status"] = desired.status
     if "transparency" in names:
         body["transparency"] = desired.transparency
     if "visibility" in names:
         body["visibility"] = desired.visibility
+    if "recurrence" in names:
+        body["recurrence"] = list(desired.recurrence)
     return body
-
-
-def _write_time(when: When, time_zone: str | None) -> EventDateTime:
-    if not isinstance(when, datetime):
-        return {"date": when.isoformat()}
-    value: EventDateTime = {"dateTime": when.isoformat()}
-    if time_zone:
-        value["timeZone"] = time_zone
-    return value
 
 
 def _read_time(value: EventDateTime) -> When | None:

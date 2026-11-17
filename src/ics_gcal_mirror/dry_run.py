@@ -2,7 +2,9 @@
 
 import logging
 
-from ics_gcal_mirror.google_calendar import CalendarPort, Event
+from ics_gcal_mirror.google_calendar import CalendarPort, Event, EventDateTime
+
+DRY_RUN_ID = "dry-run"
 
 log = logging.getLogger(__name__)
 
@@ -17,9 +19,14 @@ class DryRunCalendar:
         self._titles = {e.get("id", ""): e.get("summary", "") for e in events}
         return events
 
+    def occurrence(self, series_id: str, original_start: EventDateTime) -> Event | None:
+        if series_id == DRY_RUN_ID:  # a series this dry run only pretended to create
+            return {"id": DRY_RUN_ID, "originalStartTime": original_start}
+        return self._calendar.occurrence(series_id, original_start)
+
     def insert(self, body: Event) -> Event:
         log.info("Would create %r: %s", body.get("summary", ""), _describe(body))
-        return {**body, "id": "dry-run"}
+        return {**body, "id": DRY_RUN_ID}
 
     def patch(self, event_id: str, body: Event) -> Event:
         log.info("Would update %r: %s", self._titles.get(event_id, event_id), _describe(body))

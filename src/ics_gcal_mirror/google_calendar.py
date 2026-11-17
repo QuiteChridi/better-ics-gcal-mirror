@@ -38,13 +38,24 @@ class Event(TypedDict, total=False):
     colorId: str
     reminders: Reminders
     extendedProperties: ExtendedProperties
+    recurrence: list[str]
+    recurringEventId: str
+    """Set on a changed occurrence: the id of its series."""
+    originalStartTime: EventDateTime
+    """Set on an occurrence: where the series' rule puts it."""
 
 
 class CalendarPort(Protocol):
     """The mirror calendar, as the sync sees it."""
 
     def list_events(self) -> list[Event]:
-        """Every event in the calendar, mirrored or not."""
+        """Every event in the calendar, mirrored or not: one-off events, series, and the
+        occurrences of series that were changed on their own."""
+        ...
+
+    def occurrence(self, series_id: str, original_start: EventDateTime) -> Event | None:
+        """The occurrence of a series at its original start, changed or not; None if the
+        series' rule doesn't produce it."""
         ...
 
     def insert(self, body: Event) -> Event: ...
@@ -114,6 +125,13 @@ class GoogleCalendar:
             if not token:
                 return events
             params = {**params, "pageToken": token}
+
+    def occurrence(self, series_id: str, original_start: EventDateTime) -> Event | None:
+        when = original_start.get("dateTime") or original_start.get("date", "")
+        params = {"originalStart": when, "showDeleted": "false", "maxResults": "1"}
+        response = self._call("GET", f"{self._event_url(series_id)}/instances", params=params)
+        items: list[Event] = response.json().get("items", [])
+        return items[0] if items else None
 
     def insert(self, body: Event) -> Event:
         return self._call("POST", self._events_url, json=body).json()
