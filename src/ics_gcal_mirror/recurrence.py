@@ -1,17 +1,30 @@
 """A series' repeat rule: comparing recurrence lines, and ending a series that left the feed."""
 
 from datetime import UTC, date, datetime, time
+from typing import cast
 from zoneinfo import ZoneInfo
 
 from dateutil.rrule import rruleset, rrulestr
 
-type When = datetime | date
+from ics_gcal_mirror.feed import When
 
 
 def same_recurrence(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
     """Whether two sets of recurrence lines mean the same, whatever order or form their parts
     are written in."""
-    return _key(a) == _key(b)
+    return _meaning(a) == _meaning(b)
+
+
+def has_upcoming(
+    recurrence: tuple[str, ...], start: When, end: When, time_zone: str | None, now: datetime
+) -> bool:
+    """Whether any occurrence of the series ends after `now`, including one in progress."""
+    rule = _rule(recurrence, start, time_zone)
+    if isinstance(start, datetime) and isinstance(end, datetime):
+        moment = now.astimezone(ZoneInfo(time_zone)) if time_zone else now
+        return rule.after(moment - (end - start)) is not None
+    days = cast(date, end) - cast(date, start)
+    return rule.after(datetime.combine(now.date(), time()) - days) is not None
 
 
 def until_now(
@@ -56,7 +69,7 @@ def _rule(recurrence: tuple[str, ...], start: When, time_zone: str | None) -> rr
     return rrulestr("\n".join(recurrence), dtstart=dtstart, forceset=True)
 
 
-def _key(lines: tuple[str, ...]) -> frozenset[tuple[str, frozenset[object]]]:
+def _meaning(lines: tuple[str, ...]) -> frozenset[tuple[str, frozenset[object]]]:
     key: set[tuple[str, frozenset[object]]] = set()
     for line in lines:
         head, _, value = line.partition(":")

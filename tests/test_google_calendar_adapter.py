@@ -159,3 +159,22 @@ def test_an_occurrence_the_rule_does_not_produce_is_none() -> None:
     session = FakeSession(FakeResponse(200, {"items": []}))
 
     assert calendar(session).occurrence("s", {"date": "2027-01-18"}) is None
+
+
+def test_connection_errors_are_retried() -> None:
+    class FlakySession(FakeSession):
+        def request(self, method: str, url: str, **kwargs: Any) -> FakeResponse:  # type: ignore[override]
+            if not self.requests:
+                self.requests.append({"method": method})
+                raise requests.ConnectionError("reset by peer")
+            return super().request(method, url, **kwargs)
+
+    session = FlakySession(FakeResponse(200, {"id": "new"}))
+    sleeps: list[float] = []
+
+    created = GoogleCalendar(session, "abc@group.calendar.google.com", sleep=sleeps.append).insert(
+        {"summary": "x"}
+    )
+
+    assert created.get("id") == "new"
+    assert sleeps == [1]

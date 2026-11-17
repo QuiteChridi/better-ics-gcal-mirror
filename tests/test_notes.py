@@ -142,3 +142,14 @@ def test_long_attendee_lists_are_shortened() -> None:
     sync(cal, meeting(extra=people))
 
     assert description_of(cal).splitlines()[0].endswith("Person 19 and 5 more")
+
+
+def test_an_html_description_with_plain_notes_is_not_rewritten_to_plain_text() -> None:
+    cal = FakeCalendar()
+    sync(cal, meeting("Agenda"))
+    write_notes(cal, "Agenda<br><br>--- my notes ---<br>buy milk")
+    writes = cal.writes
+
+    sync(cal, meeting("Agenda"))
+
+    assert cal.writes == writes

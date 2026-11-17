@@ -5,13 +5,11 @@ from dataclasses import dataclass, field, fields, replace
 from datetime import date, datetime
 
 from ics_gcal_mirror import notes
-from ics_gcal_mirror.feed import FeedEvent
+from ics_gcal_mirror.feed import FeedEvent, When
 from ics_gcal_mirror.google_calendar import Event, EventDateTime
 from ics_gcal_mirror.recurrence import same_recurrence
 
 FEED_ID_PROPERTY = "feedId"
-
-type When = datetime | date
 
 
 @dataclass(frozen=True)
@@ -137,7 +135,11 @@ def changes(current: MirroredEvent, desired: FeedOwnedFields, feed_part: str) ->
     if differing & {"start", "end", "time_zone"}:
         differing |= {"start", "end", "time_zone"}  # Google wants both ends in the same form
     body = _body(desired, differing)
-    wanted = notes.description(feed_part, notes.notes_of(current.description))
+    wanted = notes.description(
+        feed_part,
+        notes.notes_of(current.description),
+        html_mode=notes.is_html(current.description),
+    )
     if not notes.same_description(current.description, wanted):
         body["description"] = wanted
     return body

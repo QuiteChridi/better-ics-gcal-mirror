@@ -5,6 +5,7 @@ from collections.abc import Callable
 from typing import Any, Protocol, TypedDict, cast
 from urllib.parse import quote
 
+import requests
 from google.auth.transport.requests import AuthorizedSession
 from google.oauth2 import service_account
 
@@ -156,9 +157,16 @@ class GoogleCalendar:
     ) -> HttpResponse:
         attempt = 1
         while True:
-            response = self._session.request(
-                method, url, params=params, json=json, timeout=TIMEOUT_SECONDS
-            )
+            try:
+                response = self._session.request(
+                    method, url, params=params, json=json, timeout=TIMEOUT_SECONDS
+                )
+            except requests.ConnectionError, requests.Timeout:
+                if attempt == MAX_ATTEMPTS:
+                    raise
+                self._sleep(2 ** (attempt - 1))
+                attempt += 1
+                continue
             if gone_is_ok and response.status_code in (404, 410):
                 return response
             if not _is_transient(response) or attempt == MAX_ATTEMPTS:

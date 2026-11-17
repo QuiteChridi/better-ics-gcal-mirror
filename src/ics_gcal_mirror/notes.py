@@ -3,7 +3,7 @@
 The feed part is rewritten every cycle; the notes are the user's and are kept exactly
 as found. Google's web app may save a description as HTML, so the marker is also
 found among HTML, and the feed part is then written as HTML too, so that Google
-shows its line breaks.
+shows its line breaks and the description isn't rewritten just to change its form.
 """
 
 import html
@@ -40,11 +40,12 @@ def notes_of(description: str) -> str:
     return _AFTER_MARKER.sub("", after, count=1)
 
 
-def description(feed_part: str, notes: str) -> str:
-    """The full description for a feed part and the user's notes."""
+def description(feed_part: str, notes: str, *, html_mode: bool = False) -> str:
+    """The full description for a feed part and the user's notes. In HTML mode (the stored
+    description was saved as HTML) the feed part is written as HTML too."""
     if not feed_part:
         return notes
-    if is_html(notes):
+    if html_mode or is_html(notes):
         feed_html = html.escape(feed_part, quote=False).replace("\n", "<br>")
         return f"{feed_html}<br><br>{NOTES_MARKER}" + (f"<br>{notes}" if notes else "")
     return f"{feed_part}\n\n{NOTES_MARKER}" + (f"\n{notes}" if notes else "")

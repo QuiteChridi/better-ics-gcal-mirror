@@ -21,8 +21,12 @@ A recurring feed event: one repeat rule plus its exceptions, mirrored as one rec
 _Avoid_: Recurring event, recurrence, master
 
 **Occurrence**:
-One date of a series. An occurrence the organizer moved or edited on its own is still an occurrence, identified by its original start.
-_Avoid_: Instance, exception, override
+One date of a series, identified by its original start: where the series' rule puts it.
+_Avoid_: Instance
+
+**Changed occurrence**:
+An occurrence the organizer moved or edited on its own. It is still an occurrence of its series.
+_Avoid_: Exception, override, modified instance
 
 **Mirror calendar**:
 The dedicated Google calendar that holds the mirrored events. Only the sync writes events into it.

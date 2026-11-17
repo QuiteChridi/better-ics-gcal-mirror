@@ -8,7 +8,6 @@ from ics_gcal_mirror import notes
 from ics_gcal_mirror.event_content import (
     Mirror,
     MirroredEvent,
-    When,
     changes,
     desired_fields,
     has_ended,
@@ -18,9 +17,9 @@ from ics_gcal_mirror.event_content import (
     read_mirror,
     write_time,
 )
-from ics_gcal_mirror.feed import Feed, FeedError, FeedEvent, parse_feed
+from ics_gcal_mirror.feed import Feed, FeedError, FeedEvent, When, parse_feed
 from ics_gcal_mirror.google_calendar import CalendarPort, Event
-from ics_gcal_mirror.recurrence import until_now
+from ics_gcal_mirror.recurrence import has_upcoming, until_now
 
 log = logging.getLogger(__name__)
 
@@ -52,9 +51,9 @@ def run_cycle(feed: Feed, calendar: CalendarPort, *, now: datetime) -> CycleRepo
     for feed_event in parsed.events:
         _sync_event(calendar, mirror, feed_event, report)
 
-    keep = {e.feed_id for e in parsed.events} | set(parsed.untranslatable)
+    still_in_feed = {e.feed_id for e in parsed.events} | set(parsed.untranslatable)
     for feed_id, event in mirror.by_feed_id.items():
-        if feed_id not in keep:
+        if feed_id not in still_in_feed:
             _left_the_feed(calendar, event, now, report)
 
     log.info(
@@ -110,9 +109,10 @@ def _sync_occurrences(
                     report.untranslatable.append(label)
                 continue
             current = read_event(raw)
-        own = changed.get(original_start)
-        if own is not None:
-            desired, feed_part = replace(desired_fields(own), recurrence=()), notes.feed_part(own)
+        changed_in_feed = changed.get(original_start)
+        if changed_in_feed is not None:
+            desired = replace(desired_fields(changed_in_feed), recurrence=())
+            feed_part = notes.feed_part(changed_in_feed)
         else:
             desired = occurrence_fields(series, original_start)
             feed_part = notes.feed_part(series)
@@ -133,29 +133,29 @@ def _left_the_feed(
 ) -> None:
     """A one-off event that hasn't ended is deleted. A series keeps its past: it is ended at
     its last started occurrence, or deleted if none has started yet. A finished series stays."""
-    f = event.fields
-    if not f.recurrence:
-        if not has_ended(f.end, now):
+    fields = event.fields
+    if not fields.recurrence:
+        if not has_ended(fields.end, now):
             calendar.delete(event.event_id)
-            log.info("Deleted %r: it left the feed", f.title)
+            log.info("Deleted %r: it left the feed", fields.title)
             report.deleted += 1
         return
-    if f.start is None:
+    if fields.start is None:
         return
-    ended = until_now(f.recurrence, f.start, f.time_zone, now)
+    ended = until_now(fields.recurrence, fields.start, fields.time_zone, now)
     if ended is None:
         calendar.delete(event.event_id)
-        log.info("Deleted series %r: it left the feed before it started", f.title)
+        log.info("Deleted series %r: it left the feed before it started", fields.title)
         report.deleted += 1
-    elif ended != f.recurrence:
+    elif ended != fields.recurrence:
         body: Event = {"recurrence": list(ended)}
         calendar.patch(event.event_id, body)
-        log.info("Ended series %r: it left the feed", f.title)
+        log.info("Ended series %r: it left the feed", fields.title)
         report.updated += 1
 
 
 def _has_upcoming(event: MirroredEvent, now: datetime) -> bool:
-    f = event.fields
-    if f.recurrence and f.start is not None:
-        return until_now(f.recurrence, f.start, f.time_zone, now) != f.recurrence
-    return not has_ended(f.end, now)
+    fields = event.fields
+    if fields.recurrence and fields.start is not None and fields.end is not None:
+        return has_upcoming(fields.recurrence, fields.start, fields.end, fields.time_zone, now)
+    return not has_ended(fields.end, now)

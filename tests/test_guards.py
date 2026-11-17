@@ -116,3 +116,34 @@ END:VEVENT"""
 
     assert report.untranslatable == ["(no UID) 'Mystery'"]
     assert [e["summary"] for e in cal.mirrored()] == ["Standup"]
+
+
+def test_an_untranslatable_occurrence_without_its_series_keeps_its_mirrored_event() -> None:
+    lone = vevent(
+        "s",
+        "Just this one",
+        "2026-11-20 10:00",
+        "2026-11-20 10:30",
+        extra="RECURRENCE-ID;TZID=W. Europe Standard Time:20261120T100000",
+    )
+    cal = mirror_with(lone, PLANNING)
+    broken = (
+        "BEGIN:VEVENT\nUID:s\nSUMMARY:Just this one\n"
+        "RECURRENCE-ID;TZID=W. Europe Standard Time:20261120T100000\n"
+        "DTSTART:20261120T110000\nDTEND:20261120T113000\nEND:VEVENT"
+    )
+
+    report = run_cycle(StaticFeed(calendar(broken, PLANNING)), cal, now=NOW)
+
+    assert report.untranslatable == ["s/20261120T090000Z"]
+    assert len(cal.mirrored()) == 2
+
+
+def test_an_empty_feed_fails_the_cycle_during_the_last_occurrence_of_a_series() -> None:
+    weekly = vevent(
+        "w", "Weekly", "2026-11-03 08:30", "2026-11-03 09:30", extra="RRULE:FREQ=WEEKLY;COUNT=3"
+    )
+    cal = mirror_with(weekly)  # last occurrence: 2026-11-17 08:30-09:30, NOW is 09:00
+
+    with pytest.raises(FeedError, match="no events"):
+        run_cycle(StaticFeed(calendar()), cal, now=NOW)
