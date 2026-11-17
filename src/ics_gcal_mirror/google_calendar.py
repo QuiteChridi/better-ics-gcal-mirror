@@ -33,6 +33,8 @@ class Event(TypedDict, total=False):
     location: str
     start: EventDateTime
     end: EventDateTime
+    transparency: str
+    visibility: str
     colorId: str
     reminders: Reminders
     extendedProperties: ExtendedProperties

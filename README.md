@@ -4,7 +4,8 @@ Mirrors a published Outlook calendar (its ICS link) into a dedicated Google cale
 
 Google Calendar can subscribe to an ICS link itself, but it refreshes the subscription only every several hours, and the subscribed events can't be colored or annotated. In the mirror calendar they can:
 
-- **Feed-owned fields** follow Outlook: title, time, location (more in later versions). Edits to them in Google are reverted on the next cycle.
+- **Feed-owned fields** follow Outlook: title, time (all-day or not, in the event's own time zone), location, tentative, free/busy and private. Edits to them in Google are reverted on the next cycle.
+- **The description** starts with the Outlook description (agenda, Teams link) and who organizes and attends, then a `--- my notes ---` line. Everything you write below that line is yours and is kept; the part above it is rewritten when Outlook changes it. Without an Outlook description and attendees there is no marker, and the whole description is yours. Nobody is ever invited: attendees appear as text only.
 - **Personal fields** are yours, and the sync never changes them: color, notes and reminders. New events get the mirror calendar's default reminders.
 - An event that leaves the feed is deleted from the mirror if it hasn't ended yet. Past events stay, so meetings that drop out of Outlook's published range (about a year back) keep their notes.
 - Events you create in the mirror calendar yourself are never touched.

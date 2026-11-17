@@ -7,6 +7,7 @@ from datetime import datetime
 from ics_gcal_mirror.event_content import (
     MirroredEvent,
     feed_owned_changes,
+    has_ended,
     new_event,
     read_mirrored,
 )
@@ -44,7 +45,7 @@ def run_cycle(feed: Feed, calendar: CalendarPort, *, now: datetime) -> CycleRepo
         current = mirrored.get(feed_event.feed_id)
         if current is None:
             calendar.insert(new_event(feed_event))
-            log.info("Created %r at %s", feed_event.title, feed_event.start.isoformat())
+            log.info("Created %r on %s", feed_event.title, feed_event.start.isoformat())
             report.created += 1
         elif changes := feed_owned_changes(current, feed_event):
             calendar.patch(current.event_id, changes)
@@ -69,4 +70,4 @@ def run_cycle(feed: Feed, calendar: CalendarPort, *, now: datetime) -> CycleRepo
 
 
 def _has_not_ended(event: MirroredEvent, now: datetime) -> bool:
-    return event.fields.end is None or event.fields.end > now
+    return not has_ended(event.fields.end, now)

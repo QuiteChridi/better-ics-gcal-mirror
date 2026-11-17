@@ -31,7 +31,7 @@ def test_a_one_off_event_in_a_windows_time_zone_is_read_at_the_right_moment() ->
     assert event.description == "Agenda:\n1. Intro"
 
 
-def test_series_and_all_day_events_are_not_read_as_one_off_timed_events() -> None:
+def test_series_are_not_read_as_one_off_events() -> None:
     series = vevent(
         "s", "Weekly", "2026-07-10 10:00", "2026-07-10 10:30", extra="RRULE:FREQ=WEEKLY"
     )
@@ -49,4 +49,4 @@ DTSTART;VALUE=DATE:20260710
 DTEND;VALUE=DATE:20260711
 END:VEVENT"""
 
-    assert parse_feed(calendar(series, changed, all_day)).events == []
+    assert [e.feed_id for e in parse_feed(calendar(series, changed, all_day)).events] == ["d"]

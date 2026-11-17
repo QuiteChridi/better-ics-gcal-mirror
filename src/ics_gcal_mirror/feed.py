@@ -2,11 +2,14 @@
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import icalendar
 import requests
+from icalendar.timezone import tzid_from_dt
+from icalendar.timezone.windows_to_olson import WINDOWS_TO_OLSON
 
 log = logging.getLogger(__name__)
 
@@ -29,10 +32,20 @@ class FeedEvent:
 
     feed_id: str
     title: str
-    start: datetime
-    end: datetime
+    start: datetime | date
+    """A date for an all-day event, else an aware datetime."""
+    end: datetime | date
+    """Exclusive; a date for an all-day event."""
+    time_zone: str | None
+    """The IANA time zone of a timed event, when known."""
     location: str
     description: str
+    tentative: bool
+    free: bool
+    private: bool
+    organizer: str
+    attendees: tuple[str, ...]
+    """Names (or addresses) of the attendees other than the organizer."""
 
 
 @dataclass(frozen=True)
@@ -72,27 +85,82 @@ def parse_feed(text: str) -> ParsedFeed:
 
 
 def _feed_event(component: icalendar.Event) -> FeedEvent | None:
-    """The one-off timed feed event, or None for a series or all-day event."""
+    """The one-off feed event, or None for a series or a cancelled event."""
     if "UID" not in component:
         raise _Untranslatable("it has no UID")
     if "RRULE" in component or "RECURRENCE-ID" in component:
+        return None
+    if _text(component, "STATUS").upper() == "CANCELLED":
         return None
     try:
         start, end = component.start, component.end
     except icalendar.IncompleteComponent as error:
         raise _Untranslatable(str(error)) from error
-    if not isinstance(start, datetime) or not isinstance(end, datetime):
-        return None
-    if start.tzinfo is None or end.tzinfo is None:
-        raise _Untranslatable("its time has no time zone")
+
+    time_zone: str | None = None
+    if isinstance(start, datetime) and isinstance(end, datetime):
+        start, time_zone = _moment(start)
+        end, _ = _moment(end)
+    elif isinstance(start, datetime) or isinstance(end, datetime):
+        raise _Untranslatable("its start and end are not both dates or both times")
+
+    busy_status = _text(component, "X-MICROSOFT-CDO-BUSYSTATUS").upper()
+    organizer = _person(component.get("ORGANIZER"))
     return FeedEvent(
-        feed_id=str(component["UID"]),
-        title=str(component.get("SUMMARY", "")),
+        feed_id=_text(component, "UID"),
+        title=_text(component, "SUMMARY"),
         start=start,
         end=end,
-        location=str(component.get("LOCATION", "")),
-        description=str(component.get("DESCRIPTION", "")),
+        time_zone=time_zone,
+        location=_text(component, "LOCATION"),
+        description=_text(component, "DESCRIPTION"),
+        tentative=_text(component, "STATUS").upper() == "TENTATIVE" or busy_status == "TENTATIVE",
+        free=busy_status == "FREE"
+        if busy_status
+        else _text(component, "TRANSP").upper() == "TRANSPARENT",
+        private=_text(component, "CLASS").upper() in {"PRIVATE", "CONFIDENTIAL"},
+        organizer=organizer,
+        attendees=_attendees(component, organizer),
     )
+
+
+def _moment(value: datetime) -> tuple[datetime, str | None]:
+    """The moment and its IANA zone. Windows zone names are mapped with CLDR's table; a zone
+    that can't be mapped keeps the feed's own definition and has no IANA name."""
+    if value.tzinfo is None:
+        raise _Untranslatable("its time has no time zone")
+    tzid = tzid_from_dt(value)
+    iana = WINDOWS_TO_OLSON.get(tzid, tzid) if tzid else None
+    if iana is None:
+        return value, None
+    try:
+        zone = ZoneInfo(iana)
+    except ZoneInfoNotFoundError, ValueError:
+        return value, None
+    return value.astimezone(zone), iana
+
+
+def _text(component: icalendar.Event, name: str) -> str:
+    return str(component.get(name, ""))
+
+
+def _person(value: object) -> str:
+    if value is None:
+        return ""
+    params = getattr(value, "params", {})
+    name = str(params.get("CN", "")).strip()
+    return name or str(value).removeprefix("mailto:").removeprefix("MAILTO:")
+
+
+def _attendees(component: icalendar.Event, organizer: str) -> tuple[str, ...]:
+    raw: object = component.get("ATTENDEE", [])
+    values: list[object] = raw if isinstance(raw, list) else [raw]  # pyright: ignore[reportUnknownVariableType]
+    names: list[str] = []
+    for value in values:
+        name = _person(value)
+        if name and name != organizer and name not in names:
+            names.append(name)
+    return tuple(names)
 
 
 def _label(component: icalendar.Event) -> str:

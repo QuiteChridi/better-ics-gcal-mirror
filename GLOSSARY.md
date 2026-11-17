@@ -33,7 +33,7 @@ An event in the mirror calendar that shows one feed event. It disappears when it
 _Avoid_: Copy, synced event, Google event
 
 **Feed-owned field**:
-A part of a mirrored event that always follows its feed event: title, time, all-day flag, location, status and the feed description. Edits made to it in Google are overwritten.
+A part of a mirrored event that always follows its feed event: title, time, all-day flag, location, tentative status, free/busy, privacy and the feed part. Edits made to it in Google are overwritten.
 _Avoid_: Source field, synced field
 
 **Personal field**:
@@ -44,10 +44,14 @@ _Avoid_: User field, local field, override
 The feed event's own description (agenda, Teams link), shown at the top of the mirrored event's description.
 _Avoid_: Body, original description
 
+**Feed part**:
+The top of a mirrored event's description, rewritten every sync: the feed description followed by who organizes and attends. It is empty when there is neither.
+_Avoid_: Header, synced text
+
 **Notes**:
 The user's own text in a mirrored event's description, kept across syncs.
 _Avoid_: Comments, annotations, personal description
 
 **Notes marker**:
-The line `--- my notes ---` that separates the feed description above it from the notes below it. It appears only when there is a feed description.
+The line `--- my notes ---` that separates the feed part above it from the notes below it. It appears only when there is a feed part.
 _Avoid_: Separator, divider

@@ -3,8 +3,10 @@
 The fake calendar behaves like Google Calendar API v3 where the sync can tell:
 it assigns ids, defaults reminders to the calendar's defaults, echoes
 date-times in the calendar's own time zone (so the sync can't rely on string
-equality), merges `extendedProperties` on patch and replaces other top-level
-fields, and keeps events the user created alongside the mirrored ones.
+equality), leaves out fields at their default values (opaque transparency,
+default visibility, empty strings) as API responses do, merges
+`extendedProperties` on patch and replaces other top-level fields, and keeps
+events the user created alongside the mirrored ones.
 """
 
 import copy
@@ -54,7 +56,7 @@ class FakeCalendar:
                 private.update(value.get("private", {}))
             else:
                 event[key] = value
-        _normalize_times(event)
+        _normalize(event)
         return cast(Event, copy.deepcopy(event))
 
     def delete(self, event_id: str) -> None:
@@ -70,7 +72,7 @@ class FakeCalendar:
 
     def user_edit(self, event_id: str, body: Resource) -> None:
         self.events[event_id].update(copy.deepcopy(body))
-        _normalize_times(self.events[event_id])
+        _normalize(self.events[event_id])
 
     # --- inspection ---
 
@@ -88,13 +90,26 @@ class FakeCalendar:
         self._next_id += 1
         event.setdefault("status", "confirmed")
         event.setdefault("reminders", {"useDefault": True})
-        _normalize_times(event)
+        _normalize(event)
         self.events[event["id"]] = event
         return copy.deepcopy(event)
 
 
 def _feed_id(event: Resource) -> str | None:
     return event.get("extendedProperties", {}).get("private", {}).get("feedId")
+
+
+_DEFAULTS_LEFT_OUT = {"transparency": "opaque", "visibility": "default"}
+
+
+def _normalize(event: Resource) -> None:
+    for key, default in _DEFAULTS_LEFT_OUT.items():
+        if event.get(key) == default:
+            del event[key]
+    for key in ("summary", "location", "description"):
+        if event.get(key) == "":
+            del event[key]
+    _normalize_times(event)
 
 
 def _normalize_times(event: Resource) -> None:
