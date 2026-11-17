@@ -1,5 +1,7 @@
 """The mirror calendar port: the subset of Google Calendar API v3 the sync uses."""
 
+import time
+from collections.abc import Callable
 from typing import Any, Protocol, TypedDict, cast
 from urllib.parse import quote
 
@@ -75,13 +77,21 @@ class HttpSession(Protocol):
 API = "https://www.googleapis.com/calendar/v3"
 SCOPES = ["https://www.googleapis.com/auth/calendar.events"]
 TIMEOUT_SECONDS = 30
+MAX_ATTEMPTS = 5
 
 
 class GoogleCalendar:
     """The mirror calendar through Google Calendar API v3."""
 
-    def __init__(self, session: HttpSession, calendar_id: str) -> None:
+    def __init__(
+        self,
+        session: HttpSession,
+        calendar_id: str,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self._session = session
+        self._sleep = sleep
         self._events_url = f"{API}/calendars/{quote(calendar_id, safe='')}/events"
 
     @classmethod
@@ -110,12 +120,7 @@ class GoogleCalendar:
         return self._call("PATCH", self._event_url(event_id), json=body).json()
 
     def delete(self, event_id: str) -> None:
-        response = self._session.request(
-            "DELETE", self._event_url(event_id), timeout=TIMEOUT_SECONDS
-        )
-        if response.status_code in (404, 410):  # already gone
-            return
-        response.raise_for_status()
+        self._call("DELETE", self._event_url(event_id), gone_is_ok=True)
 
     def _event_url(self, event_id: str) -> str:
         return f"{self._events_url}/{quote(event_id, safe='')}"
@@ -127,9 +132,32 @@ class GoogleCalendar:
         *,
         params: dict[str, str] | None = None,
         json: object = None,
+        gone_is_ok: bool = False,
     ) -> HttpResponse:
-        response = self._session.request(
-            method, url, params=params, json=json, timeout=TIMEOUT_SECONDS
-        )
-        response.raise_for_status()
-        return response
+        attempt = 1
+        while True:
+            response = self._session.request(
+                method, url, params=params, json=json, timeout=TIMEOUT_SECONDS
+            )
+            if gone_is_ok and response.status_code in (404, 410):
+                return response
+            if not _is_transient(response) or attempt == MAX_ATTEMPTS:
+                response.raise_for_status()
+                return response
+            self._sleep(2 ** (attempt - 1))
+            attempt += 1
+
+
+def _is_transient(response: HttpResponse) -> bool:
+    if response.status_code == 429 or response.status_code >= 500:
+        return True
+    if response.status_code != 403:
+        return False
+    try:
+        errors = response.json()["error"]["errors"]
+        return any(e.get("reason") in _RATE_LIMIT_REASONS for e in errors)
+    except ValueError, KeyError, TypeError:
+        return False
+
+
+_RATE_LIMIT_REASONS = {"rateLimitExceeded", "userRateLimitExceeded"}

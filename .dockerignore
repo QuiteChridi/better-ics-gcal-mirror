@@ -1,0 +1,12 @@
+.git
+.venv
+.devcontainer
+.scratch
+.env
+config.yaml
+secrets
+tests
+docs
+**/__pycache__
+.pytest_cache
+.ruff_cache

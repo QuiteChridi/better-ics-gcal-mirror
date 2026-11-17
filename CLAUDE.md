@@ -11,3 +11,11 @@ The five default triage labels are used as-is (`needs-triage`, `needs-info`, `re
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Config options
+
+Each option's comment in `config.example.yaml` and `.env.example` states what changing it does to already mirrored events.
+
+### Checks
+
+`uv run ruff check && uv run ruff format --check && uv run pyright && uv run pytest`, the same as CI. There is no docker in the devcontainer; CI builds the image.

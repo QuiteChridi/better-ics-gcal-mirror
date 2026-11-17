@@ -18,6 +18,8 @@ class Config:
     dry_run: bool
     feed_url: str
     calendar_id: str
+    healthchecks_url: str
+    """Empty when uptime alerts are off."""
 
 
 _DEFAULTS: dict[str, Any] = {"interval_minutes": 5, "dry_run": False}
@@ -50,6 +52,7 @@ def load_config(path: Path, env: Mapping[str, str]) -> Config:
         dry_run=dry_run,
         feed_url=_required(env, "ICS_FEED_URL"),
         calendar_id=_required(env, "GOOGLE_CALENDAR_ID"),
+        healthchecks_url=env.get("HEALTHCHECKS_PING_URL", "").strip(),
     )
 
 

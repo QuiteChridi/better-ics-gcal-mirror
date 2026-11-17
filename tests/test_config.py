@@ -20,6 +20,13 @@ def test_defaults_apply_to_an_empty_config(tmp_path: Path) -> None:
     assert config.dry_run is False
     assert config.feed_url == ENV["ICS_FEED_URL"]
     assert config.calendar_id == "cal@group"
+    assert config.healthchecks_url == ""
+
+
+def test_the_healthchecks_ping_url_is_optional(tmp_path: Path) -> None:
+    env = {**ENV, "HEALTHCHECKS_PING_URL": "https://hc-ping.com/x"}
+
+    assert load_config(write(tmp_path, ""), env).healthchecks_url == "https://hc-ping.com/x"
 
 
 def test_options_are_read(tmp_path: Path) -> None:

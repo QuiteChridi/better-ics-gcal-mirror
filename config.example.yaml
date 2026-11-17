@@ -1,0 +1,13 @@
+# Copy to config.yaml (gitignored) and adjust. How the sync behaves; which feed
+# and calendar it mirrors is set in .env.
+
+# Minutes to wait between sync cycles. Changes in Outlook reach the mirror
+# calendar at most this long after they appear in the feed (see the README for
+# how quickly Outlook updates the feed itself). A change affects nothing that
+# is already mirrored.
+interval_minutes: 5
+
+# Log planned writes without making them. Use it for a first run against your
+# real calendar, then set it to false. A change affects nothing that is
+# already mirrored.
+dry_run: true

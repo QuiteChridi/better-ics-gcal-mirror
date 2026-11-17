@@ -58,6 +58,7 @@ def test_a_changed_title_time_or_location_is_patched_onto_the_mirrored_event() -
 
 
 STANDUP = vevent("uid-1", "Standup", "2026-11-20 10:00", "2026-11-20 10:30", location="Room 4")
+PLANNING = vevent("uid-p", "Planning", "2026-11-21 10:00", "2026-11-21 11:00")
 
 
 def test_edits_to_feed_owned_fields_in_google_are_reverted() -> None:
@@ -119,11 +120,11 @@ def test_new_mirrored_events_get_the_calendars_default_reminders() -> None:
 
 def test_an_event_that_left_the_feed_is_deleted_if_it_has_not_ended() -> None:
     cal = FakeCalendar()
-    sync(cal, STANDUP, vevent("uid-2", "Running", "2026-11-17 08:30", "2026-11-17 09:30"))
+    sync(cal, STANDUP, vevent("uid-2", "Running", "2026-11-17 08:30", "2026-11-17 09:30"), PLANNING)
 
-    sync(cal)
+    sync(cal, PLANNING)
 
-    assert cal.mirrored() == []
+    assert [e["summary"] for e in cal.mirrored()] == ["Planning"]
 
 
 def test_an_event_that_left_the_feed_is_kept_if_it_has_ended() -> None:
@@ -144,11 +145,11 @@ def test_events_without_a_feed_id_are_never_touched() -> None:
     }
     own_id = cal.user_create(own)
 
-    sync(cal, STANDUP)
-    sync(cal)
+    sync(cal, STANDUP, PLANNING)
+    sync(cal, PLANNING)
 
     assert cal.events[own_id]["summary"] == "Dentist"
-    assert cal.writes == 2  # create and delete of the standup only
+    assert cal.writes == 3  # two creates, one delete
 
 
 def test_dry_run_logs_every_planned_write_and_makes_none(caplog: pytest.LogCaptureFixture) -> None:

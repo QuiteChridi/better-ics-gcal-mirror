@@ -99,3 +99,46 @@ def test_errors_are_raised() -> None:
 
     with pytest.raises(requests.HTTPError):
         calendar(session).insert({"summary": "x"})
+
+
+RATE_LIMITED = {"error": {"errors": [{"reason": "rateLimitExceeded"}]}}
+
+
+@pytest.mark.parametrize(
+    "transient",
+    [FakeResponse(429), FakeResponse(503), FakeResponse(403, RATE_LIMITED)],
+    ids=["429", "503", "403 rate limit"],
+)
+def test_transient_errors_are_retried_with_backoff(transient: FakeResponse) -> None:
+    session = FakeSession(transient, transient, FakeResponse(200, {"id": "new"}))
+    sleeps: list[float] = []
+
+    created = GoogleCalendar(session, "abc@group.calendar.google.com", sleep=sleeps.append).insert(
+        {"summary": "x"}
+    )
+
+    assert created.get("id") == "new"
+    assert len(session.requests) == 3
+    assert sleeps == [1, 2]
+
+
+def test_a_forbidden_error_that_is_not_a_rate_limit_is_not_retried() -> None:
+    session = FakeSession(FakeResponse(403, {"error": {"errors": [{"reason": "forbidden"}]}}))
+
+    with pytest.raises(requests.HTTPError):
+        GoogleCalendar(session, "abc@group.calendar.google.com", sleep=lambda _: None).insert(
+            {"summary": "x"}
+        )
+
+    assert len(session.requests) == 1
+
+
+def test_retries_give_up_after_five_attempts() -> None:
+    session = FakeSession(*[FakeResponse(503) for _ in range(5)])
+    sleeps: list[float] = []
+
+    with pytest.raises(requests.HTTPError):
+        GoogleCalendar(session, "abc@group.calendar.google.com", sleep=sleeps.append).list_events()
+
+    assert len(session.requests) == 5
+    assert sleeps == [1, 2, 4, 8]

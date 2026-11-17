@@ -1,0 +1,19 @@
+services:
+  mirror:
+    build: .
+    restart: unless-stopped
+    # Python as PID 1 ignores SIGTERM; the init process forwards it so
+    # `docker compose down` stops the service at once. A cycle cut short is
+    # retried safely by the next one: the sync keeps no state.
+    init: true
+    env_file: .env
+    # `z` relabels the files so the container may read them on SELinux hosts
+    # (e.g. Fedora); elsewhere it does nothing. A missing file becomes an empty
+    # directory, so startup then fails reading it.
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro,z
+      - ./secrets/service-account.json:/run/secrets/google-service-account.json:ro,z
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"

@@ -21,7 +21,7 @@ def test_a_one_off_event_in_a_windows_time_zone_is_read_at_the_right_moment() ->
                 description="Agenda:\n1. Intro",
             )
         )
-    )
+    ).events
 
     assert event.feed_id == "040000008200E00074C5B7101A82E0080000000"
     assert event.title == "Sync, with team; and more"
@@ -49,4 +49,4 @@ DTSTART;VALUE=DATE:20260710
 DTEND;VALUE=DATE:20260711
 END:VEVENT"""
 
-    assert parse_feed(calendar(series, changed, all_day)) == []
+    assert parse_feed(calendar(series, changed, all_day)).events == []

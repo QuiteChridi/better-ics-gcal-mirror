@@ -7,11 +7,12 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ics_gcal_mirror.config import Config, load_config
+from ics_gcal_mirror.config import Config, ConfigError, load_config
 from ics_gcal_mirror.cycle import run_cycle
 from ics_gcal_mirror.dry_run import DryRunCalendar
-from ics_gcal_mirror.feed import HttpFeed
+from ics_gcal_mirror.feed import Feed, FeedError, HttpFeed
 from ics_gcal_mirror.google_calendar import CalendarPort, GoogleCalendar
+from ics_gcal_mirror.healthchecks import Healthchecks, Monitor, NoMonitor
 
 log = logging.getLogger(__name__)
 
@@ -24,19 +25,41 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-    config = load_config(args.config, os.environ)
-    calendar = _calendar(config, args.key_file)
+    try:
+        config = load_config(args.config, os.environ)
+        calendar = _calendar(config, args.key_file)
+    except (ConfigError, OSError, ValueError) as error:
+        log.error("Can't start: %s", error)
+        raise SystemExit(2) from None
     feed = HttpFeed(config.feed_url)
+    monitor = Healthchecks(config.healthchecks_url) if config.healthchecks_url else NoMonitor()
     while True:
-        try:
-            run_cycle(feed, calendar, now=datetime.now(UTC))
-        except Exception:
-            log.exception("Sync cycle failed")
-            if args.once:
-                raise
+        succeeded = sync_and_report(feed, calendar, monitor, now=datetime.now(UTC))
         if args.once:
-            return
+            raise SystemExit(0 if succeeded else 1)
         time.sleep(config.interval_minutes * 60)
+
+
+def sync_and_report(feed: Feed, calendar: CalendarPort, monitor: Monitor, *, now: datetime) -> bool:
+    """Runs one cycle and reports its outcome. Never raises, so the service keeps running."""
+    try:
+        report = run_cycle(feed, calendar, now=now)
+    except FeedError as error:
+        log.error("Sync cycle failed: %s", error)
+        monitor.failure(str(error))
+        return False
+    except Exception as error:
+        log.exception("Sync cycle failed")
+        monitor.failure(f"{type(error).__name__}: {error}")
+        return False
+    if report.untranslatable:
+        monitor.failure(
+            f"Can't mirror {len(report.untranslatable)} feed event(s): "
+            + ", ".join(report.untranslatable)
+        )
+        return False
+    monitor.success()
+    return True
 
 
 def _calendar(config: Config, key_file: str) -> CalendarPort:
