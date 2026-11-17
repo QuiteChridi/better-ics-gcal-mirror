@@ -1,0 +1,9 @@
+.scratch/
+.venv/
+__pycache__/
+*.pyc
+.env
+config.yaml
+secrets/
+.pytest_cache/
+.ruff_cache/
