@@ -1,6 +1,7 @@
 """The mirror calendar port: the subset of Google Calendar API v3 the sync uses."""
 
 import time
+import uuid
 from collections.abc import Callable
 from typing import Any, Protocol, TypedDict, cast
 from urllib.parse import quote
@@ -135,13 +136,22 @@ class GoogleCalendar:
         return items[0] if items else None
 
     def insert(self, body: Event) -> Event:
-        return self._call("POST", self._events_url, json=body).json()
+        """Creates the event under an id of its own, so that retrying a request whose response
+        was lost can't create it twice: Google answers the retry with 409, and the event the
+        first attempt created is read back."""
+        event_id = uuid.uuid4().hex
+        response = self._call(
+            "POST", self._events_url, json={**body, "id": event_id}, ok_statuses={409}
+        )
+        if response.status_code == 409:
+            return self._call("GET", self._event_url(event_id)).json()
+        return response.json()
 
     def patch(self, event_id: str, body: Event) -> Event:
         return self._call("PATCH", self._event_url(event_id), json=body).json()
 
     def delete(self, event_id: str) -> None:
-        self._call("DELETE", self._event_url(event_id), gone_is_ok=True)
+        self._call("DELETE", self._event_url(event_id), ok_statuses={404, 410})
 
     def _event_url(self, event_id: str) -> str:
         return f"{self._events_url}/{quote(event_id, safe='')}"
@@ -153,8 +163,10 @@ class GoogleCalendar:
         *,
         params: dict[str, str] | None = None,
         json: object = None,
-        gone_is_ok: bool = False,
+        ok_statuses: frozenset[int] | set[int] = frozenset(),
     ) -> HttpResponse:
+        """Retries connection errors, timeouts and transient errors with backoff. Errors are
+        raised, except the statuses in `ok_statuses`, which are returned."""
         attempt = 1
         while True:
             try:
@@ -167,7 +179,7 @@ class GoogleCalendar:
                 self._sleep(2 ** (attempt - 1))
                 attempt += 1
                 continue
-            if gone_is_ok and response.status_code in (404, 410):
+            if response.status_code in ok_statuses:
                 return response
             if not _is_transient(response) or attempt == MAX_ATTEMPTS:
                 response.raise_for_status()

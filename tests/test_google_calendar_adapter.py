@@ -1,5 +1,6 @@
 """Translation between the port and Google Calendar API v3 HTTP calls, no network."""
 
+import re
 from typing import Any
 
 import pytest
@@ -63,16 +64,18 @@ def test_list_events_follows_pages() -> None:
     assert second["params"]["pageToken"] == "p2"
 
 
-def test_insert_posts_the_body() -> None:
+def test_insert_posts_the_body_under_an_id_google_accepts() -> None:
     session = FakeSession(FakeResponse(200, {"id": "new", "summary": "Standup"}))
     body: Event = {"summary": "Standup"}
 
     created = calendar(session).insert(body)
 
     assert created.get("id") == "new"
-    assert session.requests == [
-        {"method": "POST", "url": EVENTS_URL, "params": None, "json": {"summary": "Standup"}}
-    ]
+    (request,) = session.requests
+    assert request["method"] == "POST" and request["url"] == EVENTS_URL
+    sent = dict(request["json"])
+    assert re.fullmatch(r"[a-v0-9]{5,1024}", sent.pop("id"))  # base32hex, as the API requires
+    assert sent == {"summary": "Standup"}
 
 
 def test_patch_sends_only_the_given_fields() -> None:
@@ -178,3 +181,40 @@ def test_connection_errors_are_retried() -> None:
 
     assert created.get("id") == "new"
     assert sleeps == [1]
+
+
+class LossyGoogle(FakeSession):
+    """Stores inserted events like Google, and loses the response to the first request after
+    the event was created, as a timeout would."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stored: dict[str, dict[str, Any]] = {}
+
+    def request(self, method: str, url: str, **kwargs: Any) -> FakeResponse:  # type: ignore[override]
+        first = not self.requests
+        self.requests.append({"method": method, "url": url, **kwargs})
+        if method == "POST":
+            body = dict(kwargs["json"])
+            event_id = body.setdefault("id", f"server{len(self.stored)}")
+            if event_id in self.stored:
+                return FakeResponse(409, {"error": {"errors": [{"reason": "duplicate"}]}})
+            self.stored[event_id] = body
+            if first:
+                raise requests.Timeout("read timed out")
+            return FakeResponse(200, body)
+        if method == "GET":
+            event_id = url.rsplit("/", 1)[1]
+            return FakeResponse(200, self.stored[event_id])
+        raise AssertionError(method)
+
+
+def test_an_insert_retried_after_a_lost_response_creates_one_event() -> None:
+    google = LossyGoogle()
+
+    created = GoogleCalendar(google, "abc@group.calendar.google.com", sleep=lambda _: None).insert(
+        {"summary": "Standup"}
+    )
+
+    assert list(google.stored) == [created.get("id")]
+    assert created.get("summary") == "Standup"

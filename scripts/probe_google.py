@@ -5,6 +5,7 @@ mirror calendar). It creates its own test events and deletes them at the end.
 
     uv run --env-file .env python scripts/probe_google.py SCRATCH_CALENDAR_ID series
     uv run --env-file .env python scripts/probe_google.py SCRATCH_CALENDAR_ID description
+    uv run --env-file .env python scripts/probe_google.py SCRATCH_CALENDAR_ID insert-id
 
 `series`: does a single occurrence keep its own color and description when
 the series' rule is patched? Once while the occurrence still exists at its
@@ -13,10 +14,14 @@ original start, once when the new rule drops it.
 `description`: what do Google's clients store when you type notes below the
 notes marker? It creates an event, waits while you edit it in the web app and
 the mobile app, and prints the stored description exactly.
+
+`insert-id`: what does Google answer when an event is inserted a second time
+under the id the sync chose for it, as a retry after a lost response does?
 """
 
 import json
 import sys
+import uuid
 from typing import Any
 from urllib.parse import quote
 
@@ -140,10 +145,31 @@ def probe_description(cal: Calendar) -> None:
         cal.call("DELETE", f"/{event['id']}")
 
 
+def probe_insert_id(cal: Calendar) -> None:
+    event_id = uuid.uuid4().hex
+    body = {
+        "id": event_id,
+        "summary": "Probe insert id",
+        "start": {"dateTime": "2027-01-04T10:00:00", "timeZone": TZ},
+        "end": {"dateTime": "2027-01-04T10:30:00", "timeZone": TZ},
+    }
+    cal.call("POST", json=body)
+    try:
+        again = cal.session.request("POST", cal.url, json=body, timeout=30)
+        print(f"Inserting the same id again: {again.status_code} {again.text}")
+    finally:
+        cal.call("DELETE", f"/{event_id}")
+
+
 def main() -> None:
     calendar_id, probe = sys.argv[1], sys.argv[2]
     cal = Calendar(calendar_id)
-    {"series": probe_series, "description": probe_description}[probe](cal)
+    probes = {
+        "series": probe_series,
+        "description": probe_description,
+        "insert-id": probe_insert_id,
+    }
+    probes[probe](cal)
 
 
 if __name__ == "__main__":

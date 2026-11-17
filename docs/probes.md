@@ -22,3 +22,7 @@ Measured behavior of the real Outlook feed and Google Calendar, which the fakes 
 ## Google: descriptions saved by its clients
 
 `scripts/probe_google.py CAL description`. **Not measured yet.** Assumed: the web app may store HTML (`<br>` line breaks, `<b>` and similar tags, entities such as `&amp;`); the mobile apps store plain text.
+
+## Google: inserting an event under an id that is taken
+
+`scripts/probe_google.py CAL insert-id`. **Not measured yet.** Assumed from the Calendar API docs: an insert may set the event's `id` (base32hex, 5 to 1024 characters), and inserting again under an id that exists is refused with 409 (reason `duplicate`). The sync relies on this so that a retried insert can't create the event twice.
