@@ -7,7 +7,7 @@ from datetime import date, datetime
 from ics_gcal_mirror import notes
 from ics_gcal_mirror.feed import FeedEvent, When
 from ics_gcal_mirror.google_calendar import Event, EventDateTime
-from ics_gcal_mirror.recurrence import same_recurrence
+from ics_gcal_mirror.recurrence import has_upcoming, same_recurrence, until_now
 
 FEED_ID_PROPERTY = "feedId"
 
@@ -27,6 +27,23 @@ class FeedOwnedFields:
     visibility: str
     recurrence: tuple[str, ...]
     """A series' RRULE and EXDATE lines; empty for one-off events and occurrences."""
+
+    def has_upcoming(self, now: datetime) -> bool:
+        """Whether the event, or an occurrence of the series, ends after `now`."""
+        if self.recurrence and self.start is not None and self.end is not None:
+            return has_upcoming(self.recurrence, self.start, self.end, self.time_zone, now)
+        return not _has_ended(self.end, now)
+
+    def remains(self, now: datetime) -> tuple[str, ...] | None:
+        """What stays once the feed event has left the feed, so that its past is kept: the
+        recurrence lines it keeps (its own when nothing changes), or None when it goes. A
+        one-off event stays once it has ended; a series keeps the occurrences that have
+        started, and goes if none has."""
+        if not self.recurrence:
+            return self.recurrence if _has_ended(self.end, now) else None
+        if self.start is None:
+            return self.recurrence
+        return until_now(self.recurrence, self.start, self.time_zone, now)
 
 
 @dataclass(frozen=True)
@@ -54,7 +71,8 @@ def read_mirror(events: Iterable[Event]) -> Mirror:
     Events without a feed ID are the user's own and are left out."""
     mirror = Mirror()
     for event in events:
-        if FEED_ID_PROPERTY not in event.get("extendedProperties", {}).get("private", {}):
+        feed_id = event.get("extendedProperties", {}).get("private", {}).get(FEED_ID_PROPERTY)
+        if feed_id is None:
             continue
         series_id = event.get("recurringEventId")
         if series_id is not None:
@@ -62,7 +80,6 @@ def read_mirror(events: Iterable[Event]) -> Mirror:
             if original is not None:
                 mirror.changed_occurrences.setdefault(series_id, {})[original] = read_event(event)
         else:
-            feed_id = event.get("extendedProperties", {}).get("private", {})[FEED_ID_PROPERTY]
             mirror.by_feed_id[feed_id] = read_event(event)
     return mirror
 
@@ -154,7 +171,7 @@ def write_time(when: When, time_zone: str | None) -> EventDateTime:
     return value
 
 
-def has_ended(end: When | None, now: datetime) -> bool:
+def _has_ended(end: When | None, now: datetime) -> bool:
     """Whether an event with this end has ended. An all-day event ends at midnight, in the
     zone of `now`, after its last day."""
     if end is None:

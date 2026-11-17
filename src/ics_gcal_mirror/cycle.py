@@ -10,7 +10,6 @@ from ics_gcal_mirror.event_content import (
     MirroredEvent,
     changes,
     desired_fields,
-    has_ended,
     new_event,
     occurrence_fields,
     read_event,
@@ -19,7 +18,6 @@ from ics_gcal_mirror.event_content import (
 )
 from ics_gcal_mirror.feed import Feed, FeedError, FeedEvent, When, parse_feed
 from ics_gcal_mirror.google_calendar import CalendarPort, Event
-from ics_gcal_mirror.recurrence import has_upcoming, until_now
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +38,7 @@ def run_cycle(feed: Feed, calendar: CalendarPort, *, now: datetime) -> CycleRepo
     parsed = parse_feed(feed.fetch())
     mirror = read_mirror(calendar.list_events())
     if parsed.component_count == 0 and any(
-        _has_upcoming(event, now) for event in mirror.by_feed_id.values()
+        event.fields.has_upcoming(now) for event in mirror.by_feed_id.values()
     ):
         raise FeedError(
             "The feed has no events while the mirror calendar still has upcoming ones; "
@@ -77,10 +75,7 @@ def _sync_event(
         series_id, reshaped = created.get("id", ""), True
     else:
         body = changes(current, desired_fields(feed_event), notes.feed_part(feed_event))
-        if body:
-            calendar.patch(current.event_id, body)
-            log.info("Updated %r: %s", feed_event.title, ", ".join(sorted(body)))
-            report.updated += 1
+        _patch(calendar, report, current.event_id, body, repr(feed_event.title))
         series_id, reshaped = current.event_id, bool(_SERIES_SHAPE & set(body))
     if feed_event.recurrence:
         listed = mirror.changed_occurrences.get(series_id, {})
@@ -117,45 +112,31 @@ def _sync_occurrences(
             desired = occurrence_fields(series, original_start)
             feed_part = notes.feed_part(series)
         body = changes(current, desired, feed_part)
-        if body:
-            calendar.patch(current.event_id, body)
-            log.info(
-                "Updated %r on %s: %s",
-                desired.title,
-                original_start.isoformat(),
-                ", ".join(sorted(body)),
-            )
-            report.updated += 1
+        what = f"{desired.title!r} on {original_start.isoformat()}"
+        _patch(calendar, report, current.event_id, body, what)
 
 
 def _left_the_feed(
     calendar: CalendarPort, event: MirroredEvent, now: datetime, report: CycleReport
 ) -> None:
-    """A one-off event that hasn't ended is deleted. A series keeps its past: it is ended at
-    its last started occurrence, or deleted if none has started yet. A finished series stays."""
+    """Deletes what hasn't happened yet and keeps the past (see FeedOwnedFields.remains)."""
     fields = event.fields
-    if not fields.recurrence:
-        if not has_ended(fields.end, now):
-            calendar.delete(event.event_id)
-            log.info("Deleted %r: it left the feed", fields.title)
-            report.deleted += 1
-        return
-    if fields.start is None:
-        return
-    ended = until_now(fields.recurrence, fields.start, fields.time_zone, now)
-    if ended is None:
+    remains = fields.remains(now)
+    if remains is None:
         calendar.delete(event.event_id)
-        log.info("Deleted series %r: it left the feed before it started", fields.title)
+        log.info("Deleted %r: it left the feed", fields.title)
         report.deleted += 1
-    elif ended != fields.recurrence:
-        body: Event = {"recurrence": list(ended)}
-        calendar.patch(event.event_id, body)
-        log.info("Ended series %r: it left the feed", fields.title)
-        report.updated += 1
+    elif remains != fields.recurrence:
+        body: Event = {"recurrence": list(remains)}
+        _patch(calendar, report, event.event_id, body, f"{fields.title!r}, which left the feed")
 
 
-def _has_upcoming(event: MirroredEvent, now: datetime) -> bool:
-    fields = event.fields
-    if fields.recurrence and fields.start is not None and fields.end is not None:
-        return has_upcoming(fields.recurrence, fields.start, fields.end, fields.time_zone, now)
-    return not has_ended(fields.end, now)
+def _patch(
+    calendar: CalendarPort, report: CycleReport, event_id: str, body: Event, what: str
+) -> None:
+    """Patches the event with the body, unless it is empty."""
+    if not body:
+        return
+    calendar.patch(event_id, body)
+    log.info("Updated %s: %s", what, ", ".join(sorted(body)))
+    report.updated += 1

@@ -68,6 +68,8 @@ def test_cancelled_occurrences_are_excluded_from_the_series() -> None:
     assert cal.occurrence_at(series_id(cal), berlin("2027-01-11 10:00")) is None
     assert cal.occurrence_at(series_id(cal), berlin("2027-01-18 10:00")) is None
     assert cal.occurrence_at(series_id(cal), berlin("2027-01-25 10:00")) is not None
+    # Google gets the excluded dates in UTC, not in the feed's Windows zone name.
+    assert cal.by_feed_id("s")["recurrence"] == [RULE, "EXDATE:20270111T090000Z,20270118T090000Z"]
 
 
 def test_a_moved_or_edited_occurrence_is_patched_onto_its_google_occurrence() -> None:
@@ -233,14 +235,26 @@ END:VEVENT"""
     assert cal.occurrence_at(event["id"], date(2027, 1, 19)) is not None
 
 
-def test_an_occurrence_without_its_series_is_mirrored_as_a_one_off_event() -> None:
+def test_an_orphan_occurrence_is_mirrored_as_a_one_off_event() -> None:
     cal = FakeCalendar()
 
     sync(cal, changed("2027-01-18 10:00", "Only this one", "2027-01-18 10:00", "2027-01-18 10:30"))
 
-    (event,) = cal.mirrored()
+    event = cal.by_feed_id("s/20270118T090000Z")  # its UID and original start
     assert event["summary"] == "Only this one"
     assert "recurrence" not in event
+
+
+def test_a_series_that_repeats_on_extra_dates_is_untranslatable_and_left_as_it_is() -> None:
+    cal = FakeCalendar()
+    sync(cal, series())
+
+    report = sync(
+        cal, series(extra="RDATE;TZID=W. Europe Standard Time:20270107T100000", title="Odd")
+    )
+
+    assert report.untranslatable == ["s"]
+    assert cal.by_feed_id("s")["summary"] == "Weekly"
 
 
 def test_moving_the_whole_series_drops_occurrences_changed_at_the_old_time() -> None:

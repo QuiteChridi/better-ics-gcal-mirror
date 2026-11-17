@@ -81,6 +81,27 @@ END:VEVENT"""
     assert mirrored["start"]["timeZone"] == iana
 
 
+def test_text_with_commas_semicolons_and_line_breaks_arrives_as_written() -> None:
+    cal = FakeCalendar()
+
+    sync(
+        cal,
+        vevent(
+            "uid-1",
+            "Sync, with team; and more",
+            "2026-11-20 10:00",
+            "2026-11-20 10:30",
+            location="Room 4, floor 2",
+            description="Agenda:\n1. Intro",
+        ),
+    )
+
+    event = cal.by_feed_id("uid-1")
+    assert event["summary"] == "Sync, with team; and more"
+    assert event["location"] == "Room 4, floor 2"
+    assert event["description"].startswith("Agenda:\n1. Intro\n")
+
+
 def test_a_time_zone_unknown_to_the_mapping_uses_the_feeds_own_definition() -> None:
     cal = FakeCalendar()
     event = """BEGIN:VTIMEZONE

@@ -118,7 +118,7 @@ END:VEVENT"""
     assert [e["summary"] for e in cal.mirrored()] == ["Standup"]
 
 
-def test_an_untranslatable_occurrence_without_its_series_keeps_its_mirrored_event() -> None:
+def test_an_untranslatable_orphan_occurrence_keeps_its_mirrored_event() -> None:
     lone = vevent(
         "s",
         "Just this one",

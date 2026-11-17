@@ -145,17 +145,17 @@ class FakeCalendar:
         series = self.events.get(series_id)
         if series is None or "recurrence" not in series or not _produces(series, original_start):
             return None
-        return _instance(series, original_start)
+        return _occurrence_of(series, original_start)
 
-    def _materialize(self, instance_id: str) -> None:
-        series_id, _, stamp = instance_id.rpartition("_")
+    def _materialize(self, occurrence_id: str) -> None:
+        series_id, _, stamp = occurrence_id.rpartition("_")
         series = self.events.get(series_id)
         if series is None:
-            raise KeyError(instance_id)
+            raise KeyError(occurrence_id)
         original = _parse_stamp(stamp, series)
         if not _produces(series, original):
-            raise KeyError(instance_id)
-        self.events[instance_id] = _instance(series, original)
+            raise KeyError(occurrence_id)
+        self.events[occurrence_id] = _occurrence_of(series, original)
 
     def _drop_occurrences_the_rule_no_longer_produces(self, series_id: str) -> None:
         series = self.events[series_id]
@@ -164,16 +164,16 @@ class FakeCalendar:
                 del self.events[changed["id"]]
 
 
-def _instance(series: Resource, original_start: When) -> Resource:
-    instance = {k: copy.deepcopy(v) for k, v in series.items() if k != "recurrence"}
+def _occurrence_of(series: Resource, original_start: When) -> Resource:
+    occurrence = {k: copy.deepcopy(v) for k, v in series.items() if k != "recurrence"}
     duration = _when(series["end"]) - _when(series["start"])  # type: ignore[operator]
-    instance["id"] = f"{series['id']}_{_stamp(original_start)}"
-    instance["recurringEventId"] = series["id"]
-    instance["originalStartTime"] = _edt(original_start, series)
-    instance["start"] = _edt(original_start, series)
-    instance["end"] = _edt(original_start + duration, series)
-    _normalize(instance)
-    return instance
+    occurrence["id"] = f"{series['id']}_{_stamp(original_start)}"
+    occurrence["recurringEventId"] = series["id"]
+    occurrence["originalStartTime"] = _edt(original_start, series)
+    occurrence["start"] = _edt(original_start, series)
+    occurrence["end"] = _edt(original_start + duration, series)
+    _normalize(occurrence)
+    return occurrence
 
 
 def _produces(series: Resource, original_start: When) -> bool:

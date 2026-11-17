@@ -13,12 +13,16 @@ An event as the feed currently publishes it.
 _Avoid_: Outlook event, source event
 
 **Feed ID**:
-The identity of a feed event, carried by its mirrored event: the event's UID plus, for a single occurrence of a series, its original start. An event in the mirror calendar without a feed ID was made by the user and is never touched.
+The identity of a feed event, carried by its mirrored event: the event's UID plus, for an orphan occurrence, its original start. An event in the mirror calendar without a feed ID was made by the user and is never touched.
 _Avoid_: UID, key, external id
 
 **Series**:
-A recurring feed event: one repeat rule plus its exceptions, mirrored as one recurring event in Google.
+A recurring feed event: one repeat rule plus its changed occurrences, mirrored as one recurring event in Google.
 _Avoid_: Recurring event, recurrence, master
+
+**One-off event**:
+A feed event that doesn't repeat: one meeting at one time.
+_Avoid_: Single event, non-recurring event
 
 **Occurrence**:
 One date of a series, identified by its original start: where the series' rule puts it.
@@ -27,6 +31,14 @@ _Avoid_: Instance
 **Changed occurrence**:
 An occurrence the organizer moved or edited on its own. It is still an occurrence of its series.
 _Avoid_: Exception, override, modified instance
+
+**Orphan occurrence**:
+An occurrence the feed publishes without its series, for example when the user is invited to only that one. It is mirrored as a one-off event.
+_Avoid_: Lone occurrence, detached instance
+
+**Untranslatable feed event**:
+A feed event the sync can't express in Google, such as a series that repeats on extra dates. It is reported, and its mirrored event is left as it is.
+_Avoid_: Unsupported event, invalid event
 
 **Mirror calendar**:
 The dedicated Google calendar that holds the mirrored events. Only the sync writes events into it.
