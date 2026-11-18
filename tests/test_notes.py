@@ -153,3 +153,23 @@ def test_an_html_description_with_plain_notes_is_not_rewritten_to_plain_text() -
     sync(cal, meeting("Agenda"))
 
     assert cal.writes == writes
+
+
+def test_notes_typed_in_googles_web_app_cause_no_writes() -> None:
+    """As measured (docs/probes.md): the web app saves HTML and turns URLs into links."""
+    cal = FakeCalendar()
+    feed_description = "Agenda:\n1. Intro\nhttps://teams.microsoft.com/l/meetup-join/x"
+    sync(cal, meeting(feed_description))
+    saved_by_web_app = (
+        "Agenda:<br>1. Intro<br>"
+        '<a href="https://teams.microsoft.com/l/meetup-join/x" target="_blank">'
+        "https://teams.microsoft.com/l/meetup-join/x</a><br><br>"
+        "--- my notes ---<br>test<br><b>bold test\xa0</b>"
+    )
+    write_notes(cal, saved_by_web_app)
+    writes = cal.writes
+
+    sync(cal, meeting(feed_description))
+
+    assert cal.writes == writes
+    assert description_of(cal) == saved_by_web_app

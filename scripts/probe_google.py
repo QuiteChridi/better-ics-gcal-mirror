@@ -1,15 +1,17 @@
 """How does Google Calendar treat what the sync writes?
 
-Runs against a scratch calendar shared with the service account (not the
-mirror calendar). It creates its own test events and deletes them at the end.
+It creates its own test events in January 2027 and deletes them at the end,
+in the mirror calendar of the sync's config.yaml (--config, default:
+config.yaml) or the calendar --calendar-id gives. Don't run the sync at the
+same time. It uses the service-account key that key_file in the config names,
+or the one --key-file gives. scripts/run_probes.sh runs all probes.
 
-    uv run --env-file .env python scripts/probe_google.py SCRATCH_CALENDAR_ID series
-    uv run --env-file .env python scripts/probe_google.py SCRATCH_CALENDAR_ID description
-    uv run --env-file .env python scripts/probe_google.py SCRATCH_CALENDAR_ID insert-id
+    uv run python scripts/probe_google.py series
+    uv run python scripts/probe_google.py description
+    uv run python scripts/probe_google.py insert-id
 
 `series`: does a single occurrence keep its own color and description when
-the series' rule is patched? Once while the occurrence still exists at its
-original start, once when the new rule drops it.
+the series is patched? Once for each kind of patch, each on a fresh series.
 
 `description`: what do Google's clients store when you type notes below the
 notes marker? It creates an event, waits while you edit it in the web app and
@@ -19,24 +21,28 @@ the mobile app, and prints the stored description exactly.
 under the id the sync chose for it, as a retry after a lost response does?
 """
 
+import argparse
 import json
+import os
 import sys
 import uuid
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 from google.auth.transport.requests import AuthorizedSession
 from google.oauth2 import service_account
 
-KEY_FILE = "secrets/service-account.json"
+from ics_gcal_mirror.config import load_config
+
 API = "https://www.googleapis.com/calendar/v3"
 TZ = "Europe/Vienna"
 
 
 class Calendar:
-    def __init__(self, calendar_id: str) -> None:
+    def __init__(self, calendar_id: str, key_file: Path) -> None:
         credentials = service_account.Credentials.from_service_account_file(
-            KEY_FILE, scopes=["https://www.googleapis.com/auth/calendar.events"]
+            str(key_file), scopes=["https://www.googleapis.com/auth/calendar.events"]
         )
         self.session = AuthorizedSession(credentials)
         self.url = f"{API}/calendars/{quote(calendar_id, safe='')}/events"
@@ -44,7 +50,7 @@ class Calendar:
     def call(self, method: str, path: str = "", **kwargs: Any) -> Any:
         response = self.session.request(method, self.url + path, timeout=30, **kwargs)
         if response.status_code >= 400:
-            sys.exit(f"{method} {path}: {response.status_code} {response.text}")
+            sys.exit(f"{method} events{path}: {response.status_code} {response.text}")
         return response.json() if response.content else None
 
     def instances(self, event_id: str) -> list[dict[str, Any]]:
@@ -56,71 +62,65 @@ def show(label: str, event: dict[str, Any]) -> None:
     print(f"{label}: {json.dumps({k: event.get(k) for k in keys}, ensure_ascii=False)}")
 
 
+SERIES_START = {"dateTime": "2027-01-04T10:00:00", "timeZone": TZ}
+SERIES_END = {"dateTime": "2027-01-04T10:30:00", "timeZone": TZ}
+SERIES_RULE = "RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=6"
+SERIES_PATCHES: dict[str, dict[str, Any]] = {
+    # Feed-owned fields, as the sync patches them when the feed changes.
+    "title": {"summary": "Probe series renamed"},
+    "description": {"description": "Changed feed part"},
+    "longer rule": {"recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=8"]},
+    "time": {
+        "start": {"dateTime": "2027-01-04T11:00:00", "timeZone": TZ},
+        "end": {"dateTime": "2027-01-04T11:30:00", "timeZone": TZ},
+    },
+    "exdate of another occurrence": {
+        "recurrence": [SERIES_RULE, "EXDATE;TZID=Europe/Vienna:20270118T100000"]
+    },
+    "exdate of the changed occurrence": {
+        "recurrence": [SERIES_RULE, "EXDATE;TZID=Europe/Vienna:20270111T100000"]
+    },
+    # A personal field of the whole series, as the user sets it.
+    "series color": {"colorId": "9"},
+}
+
+
 def probe_series(cal: Calendar) -> None:
-    series = cal.call(
-        "POST",
-        json={
-            "summary": "Probe series",
-            "start": {"dateTime": "2027-01-04T10:00:00", "timeZone": TZ},
-            "end": {"dateTime": "2027-01-04T10:30:00", "timeZone": TZ},
-            "recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=6"],
-            "extendedProperties": {"private": {"feedId": "probe"}},
-        },
-    )
-    try:
-        second = cal.instances(series["id"])[1]
-        cal.call(
-            "PATCH", f"/{second['id']}", json={"colorId": "5", "description": "occurrence note"}
-        )
-        cal.call("PATCH", f"/{series['id']}", json={"colorId": "9"})
-        show("Occurrence before", cal.call("GET", f"/{second['id']}"))
-
-        # 1. Rule change that keeps the occurrence (same weekday and time, more occurrences).
-        cal.call(
-            "PATCH", f"/{series['id']}", json={"recurrence": ["RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=8"]}
-        )
-        print("After a rule change that keeps the occurrence:")
-        for instance in cal.instances(series["id"])[:3]:
-            show("  ", instance)
-        show("  series", cal.call("GET", f"/{series['id']}"))
-
-        # 2. Time change of the whole series: the occurrence's original start no longer exists.
-        cal.call(
-            "PATCH",
-            f"/{series['id']}",
+    """For each kind of series patch, on a fresh series whose second occurrence (11 Jan)
+    has its own color and description: what is left of that occurrence afterwards?"""
+    for name, patch in SERIES_PATCHES.items():
+        print(f"\n--- Series patch: {name}: {json.dumps(patch)}")
+        series = cal.call(
+            "POST",
             json={
-                "start": {"dateTime": "2027-01-04T11:00:00", "timeZone": TZ},
-                "end": {"dateTime": "2027-01-04T11:30:00", "timeZone": TZ},
+                "summary": "Probe series",
+                "description": "Feed part",
+                "start": SERIES_START,
+                "end": SERIES_END,
+                "recurrence": [SERIES_RULE],
+                # Not the sync's feedId, so a sync cycle wouldn't take it for a mirrored event.
+                "extendedProperties": {"private": {"probe": "series"}},
             },
         )
-        print("After moving the whole series to 11:00:")
-        for instance in cal.instances(series["id"])[:3]:
-            show("  ", instance)
-        show("  series", cal.call("GET", f"/{series['id']}"))
-
-        # 3. Excluding a date with EXDATE, the way cancelled occurrences are mirrored.
-        cal.call(
-            "PATCH",
-            f"/{series['id']}",
-            json={
-                "recurrence": [
-                    "RRULE:FREQ=WEEKLY;BYDAY=MO;COUNT=8",
-                    "EXDATE;TZID=Europe/Vienna:20270118T110000",
-                ]
-            },
-        )
-        print("After adding an EXDATE for the third occurrence:")
-        for instance in cal.instances(series["id"])[:4]:
-            show("  ", instance)
-
-        # 4. What does a plain events.list (singleEvents=false) return for the series?
-        listed = cal.call("GET", params={"singleEvents": "false", "showDeleted": "false"})["items"]
-        print("events.list with singleEvents=false returns:")
-        for event in listed:
-            if event.get("id", "").startswith(series["id"]):
-                show("  ", event)
-    finally:
-        cal.call("DELETE", f"/{series['id']}")
+        try:
+            second = cal.instances(series["id"])[1]
+            cal.call(
+                "PATCH",
+                f"/{second['id']}",
+                json={"colorId": "5", "description": "Feed part\n\noccurrence note"},
+            )
+            show("  changed occurrence before", cal.call("GET", f"/{second['id']}"))
+            cal.call("PATCH", f"/{series['id']}", json=patch)
+            after = cal.session.request("GET", f"{cal.url}/{second['id']}", timeout=30)
+            if after.ok:
+                show("  changed occurrence after ", after.json())
+            else:
+                print(f"  changed occurrence after : {after.status_code} {after.text[:200]}")
+            print("  instances after:")
+            for instance in cal.instances(series["id"]):
+                show("   ", instance)
+        finally:
+            cal.call("DELETE", f"/{series['id']}")
 
 
 def probe_description(cal: Calendar) -> None:
@@ -162,14 +162,22 @@ def probe_insert_id(cal: Calendar) -> None:
 
 
 def main() -> None:
-    calendar_id, probe = sys.argv[1], sys.argv[2]
-    cal = Calendar(calendar_id)
     probes = {
         "series": probe_series,
         "description": probe_description,
         "insert-id": probe_insert_id,
     }
-    probes[probe](cal)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("probe", choices=probes)
+    parser.add_argument("--calendar-id", help="instead of the mirror calendar of the config")
+    parser.add_argument(
+        "--config", type=Path, default=Path("config.yaml"), help="the sync's config.yaml"
+    )
+    parser.add_argument("--key-file", type=Path, help="instead of key_file in the config")
+    args = parser.parse_args()
+    config = load_config(args.config, os.environ)
+    calendar = Calendar(args.calendar_id or config.calendar_id, args.key_file or config.key_file)
+    probes[args.probe](calendar)
 
 
 if __name__ == "__main__":

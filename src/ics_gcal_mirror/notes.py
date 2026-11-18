@@ -16,6 +16,8 @@ MAX_ATTENDEES_LISTED = 20
 
 _HTML_TAG = re.compile(r"<(?:br|p|div|span|b|i|u|a|ul|ol|li)\b[^>]*>|</[a-z]+>", re.IGNORECASE)
 _AFTER_MARKER = re.compile(r"^(?:\s*</[a-z]+>)*(?:\r?\n|<br\s*/?>)?", re.IGNORECASE)
+_AUTO_LINK = re.compile(r'<a href="([^"]*)"[^>]*>\1</a>', re.IGNORECASE)
+"""A link Google's web app made of a bare URL: its text is the URL itself."""
 
 
 def feed_part(feed_event: FeedEvent) -> str:
@@ -61,4 +63,5 @@ def is_html(text: str) -> bool:
 
 
 def _clean(text: str) -> str:
-    return "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").split("\n")).strip()
+    text = _AUTO_LINK.sub(r"\1", text.replace("\r\n", "\n"))
+    return "\n".join(line.rstrip() for line in text.split("\n")).strip()

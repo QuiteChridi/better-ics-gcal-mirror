@@ -11,20 +11,29 @@ Text (titles, descriptions, locations, people) is replaced by placeholders
 and UIDs by hashes, consistently, so the structure stays intact. Review the
 output file before committing it.
 
-    uv run --env-file .env python scripts/record_feed.py tests/fixtures/feed/outlook.ics
+    uv run python scripts/record_feed.py [--config CONFIG] [OUTPUT]
+
+CONFIG is the sync's config.yaml (default: config.yaml), which gives the feed
+URL through .env or env_file. OUTPUT defaults to tests/fixtures/feed/outlook.ics.
 """
 
+import argparse
 import collections
 import hashlib
 import os
-import sys
 from pathlib import Path
 
 import icalendar
 import requests
 
+from ics_gcal_mirror.config import load_config
+
 TEXT_PROPERTIES = {"SUMMARY", "DESCRIPTION", "LOCATION", "X-ALT-DESC", "COMMENT"}
+KEPT_AS_PUBLISHED = {"Private"}
+"""Outlook's placeholder title for a private event. Blank values are kept as well, so they
+still read as absent."""
 PEOPLE_PROPERTIES = {"ORGANIZER", "ATTENDEE"}
+CONFIG_HELP = "the sync's config.yaml, for the feed URL"
 FEATURES = [
     "RRULE",
     "EXDATE",
@@ -47,7 +56,8 @@ def anonymize(cal: icalendar.Calendar) -> None:
     for event in cal.events:
         event["UID"] = pseudonym("uid", str(event["UID"]))
         for name in TEXT_PROPERTIES & set(event.keys()):
-            event[name] = pseudonym(name.lower(), str(event[name]))
+            if str(event[name]).strip() and str(event[name]) not in KEPT_AS_PUBLISHED:
+                event[name] = pseudonym(name.lower(), str(event[name]))
         for name in PEOPLE_PROPERTIES & set(event.keys()):
             values = event[name] if isinstance(event[name], list) else [event[name]]
             del event[name]
@@ -84,8 +94,14 @@ def summarize(cal: icalendar.Calendar) -> None:
 
 
 def main() -> None:
-    out = Path(sys.argv[1])
-    response = requests.get(os.environ["ICS_FEED_URL"], timeout=30)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "output", nargs="?", type=Path, default=Path("tests/fixtures/feed/outlook.ics")
+    )
+    parser.add_argument("--config", type=Path, default=Path("config.yaml"), help=CONFIG_HELP)
+    args = parser.parse_args()
+    out: Path = args.output
+    response = requests.get(load_config(args.config, os.environ).feed_url, timeout=30)
     response.raise_for_status()
     cal = icalendar.Calendar.from_ical(response.content)
     summarize(cal)

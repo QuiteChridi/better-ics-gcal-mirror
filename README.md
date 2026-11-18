@@ -1,11 +1,11 @@
 # ics-gcal-mirror
 
-Mirrors a published Outlook calendar (its ICS link) into a dedicated Google calendar every few minutes, one-way.
+Mirrors a published Outlook calendar (its ICS link) into a dedicated Google calendar every few minutes, one-way. Outlook updates the published feed within about a minute of an edit (measured in `docs/probes.md`), so a change reaches Google at most `interval_minutes` plus about a minute later.
 
 Google Calendar can subscribe to an ICS link itself, but it refreshes the subscription only every several hours, and the subscribed events can't be colored or annotated. In the mirror calendar they can:
 
-- **Feed-owned fields** follow Outlook: title, time (all-day or not, in the event's own time zone), location, tentative, free/busy and private. Edits to them in Google are reverted on the next cycle.
-- **The description** starts with the Outlook description (agenda, Teams link) and who organizes and attends, then a `--- my notes ---` line. Everything you write below that line is yours and is kept; the part above it is rewritten when Outlook changes it. Without an Outlook description and attendees there is no marker, and the whole description is yours. Nobody is ever invited: attendees appear as text only.
+- **Feed-owned fields** follow Outlook: title, time (all-day or not, in the event's own time zone), location, tentative and free/busy. Edits to them in Google are reverted on the next cycle. Outlook publishes a private event as "Private" with no details, so that is what the mirror shows.
+- **The description** starts with the Outlook description (agenda, Teams link) and, when the feed lists them, who organizes and attends (Outlook's published calendars leave people out), then a `--- my notes ---` line. Everything you write below that line is yours and is kept; the part above it is rewritten when Outlook changes it. Without an Outlook description and attendees there is no marker, and the whole description is yours. Nobody is ever invited: attendees appear as text only.
 - **Personal fields** are yours, and the sync never changes them: color, notes and reminders. New events get the mirror calendar's default reminders.
 - **Recurring meetings** are mirrored as Google recurring events, so you can color or annotate a whole series at once, or a single occurrence. Moved, edited and cancelled occurrences follow Outlook.
 - An event that leaves the feed is deleted from the mirror if it hasn't ended yet. Past events stay, so meetings that drop out of Outlook's published range (about a year back) keep their notes. A series that leaves the feed keeps its past occurrences and loses its future ones.

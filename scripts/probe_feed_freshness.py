@@ -2,17 +2,22 @@
 
 Start this, then change an event in Outlook (title or time) right away. It
 fetches the feed every minute and prints how long until the feed's events
-change. Stop it with Ctrl-C. Reads ICS_FEED_URL from the environment (.env).
+change. Stop it with Ctrl-C. CONFIG is the sync's config.yaml (default:
+config.yaml), which gives the feed URL through .env or env_file.
 
-    uv run --env-file .env python scripts/probe_feed_freshness.py
+    uv run python scripts/probe_feed_freshness.py [--config CONFIG]
 """
 
+import argparse
 import hashlib
 import os
 import time
+from pathlib import Path
 
 import icalendar
 import requests
+
+from ics_gcal_mirror.config import load_config
 
 INTERVAL_SECONDS = 60
 
@@ -41,7 +46,14 @@ def fetch(url: str) -> tuple[str, dict[str, str]]:
 
 
 def main() -> None:
-    url = os.environ["ICS_FEED_URL"]
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path("config.yaml"),
+        help="the sync's config.yaml, for the feed URL",
+    )
+    url = load_config(parser.parse_args().config, os.environ).feed_url
     started = time.monotonic()
     text, headers = fetch(url)
     baseline = fingerprint(text)
