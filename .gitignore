@@ -7,3 +7,4 @@ config.yaml
 secrets/
 .pytest_cache/
 .ruff_cache/
+.devcontainer/
