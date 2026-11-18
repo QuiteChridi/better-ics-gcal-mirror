@@ -165,6 +165,52 @@ def test_private_feed_events_are_private() -> None:
     assert cal.by_feed_id("p")["visibility"] == "private"
 
 
+@pytest.mark.parametrize("description", ["", "\n"])
+def test_outlooks_placeholder_for_a_private_event_is_private(description: str) -> None:
+    """Outlook publishes a private event as "Private" without details and CLASS:PUBLIC
+    (docs/probes.md)."""
+    cal = FakeCalendar()
+    extra = "CLASS:PUBLIC\nLOCATION:"
+
+    sync(
+        cal,
+        vevent(
+            "p",
+            "Private",
+            "2026-11-20 10:00",
+            "2026-11-20 11:00",
+            description=description,
+            extra=extra,
+        ),
+    )
+
+    assert cal.by_feed_id("p")["visibility"] == "private"
+
+
+@pytest.mark.parametrize(
+    ("title", "location", "description"),
+    [("Private", "", "Agenda"), ("Private", "Room 1", ""), ("Private chat", "", "")],
+)
+def test_an_event_with_details_is_not_taken_for_the_placeholder(
+    title: str, location: str, description: str
+) -> None:
+    cal = FakeCalendar()
+
+    sync(
+        cal,
+        vevent(
+            "p",
+            title,
+            "2026-11-20 10:00",
+            "2026-11-20 11:00",
+            location=location,
+            description=description,
+        ),
+    )
+
+    assert "visibility" not in cal.by_feed_id("p")
+
+
 def test_status_free_and_private_follow_the_feed_when_they_change_back() -> None:
     cal = FakeCalendar()
     extra = "STATUS:TENTATIVE\nTRANSP:TRANSPARENT\nCLASS:PRIVATE"

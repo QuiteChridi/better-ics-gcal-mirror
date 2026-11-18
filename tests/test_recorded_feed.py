@@ -85,17 +85,17 @@ def test_all_day_free_and_tentative_events() -> None:
     assert tentative.tentative and not tentative.free
 
 
-def test_a_private_event_is_published_as_a_placeholder_without_details() -> None:
+def test_outlooks_placeholder_for_a_private_event_is_read_as_private() -> None:
     private = by_id()["uid-33b2c104d6"]
 
-    assert (private.title, private.description, private.private) == ("Private", "\n", False)
+    assert (private.title, private.description, private.private) == ("Private", "\n", True)
     assert notes.feed_part(private) == ""
 
 
 def test_people_are_not_in_the_published_feed() -> None:
     events = by_id().values()
 
-    assert all(not e.private and not e.organizer and not e.attendees for e in events)
+    assert all(not e.organizer and not e.attendees for e in events)
 
 
 def test_empty_locations_stay_empty() -> None:

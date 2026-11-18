@@ -17,6 +17,8 @@ type When = datetime | date
 """A moment, or the day of an all-day event."""
 
 FETCH_TIMEOUT_SECONDS = 30
+PRIVATE_PLACEHOLDER_TITLE = "Private"
+"""The title Outlook publishes a private event under, in place of its details."""
 
 
 class FeedError(Exception):
@@ -259,9 +261,21 @@ def _feed_event(component: icalendar.Event, *, feed_id: str) -> FeedEvent:
         free=busy_status == "FREE"
         if busy_status
         else _text(component, "TRANSP").upper() == "TRANSPARENT",
-        private=_text(component, "CLASS").upper() in {"PRIVATE", "CONFIDENTIAL"},
+        private=_text(component, "CLASS").upper() in {"PRIVATE", "CONFIDENTIAL"}
+        or _is_private_placeholder(component),
         organizer=organizer,
         attendees=_attendees(component, organizer),
+    )
+
+
+def _is_private_placeholder(component: icalendar.Event) -> bool:
+    """Whether this is how Outlook publishes a private event: titled "Private", with no
+    description or location, and CLASS:PUBLIC (docs/probes.md). A real event that looks
+    the same is only made more private."""
+    return (
+        _text(component, "SUMMARY") == PRIVATE_PLACEHOLDER_TITLE
+        and not _text(component, "DESCRIPTION").strip()
+        and not _text(component, "LOCATION").strip()
     )
 
 
