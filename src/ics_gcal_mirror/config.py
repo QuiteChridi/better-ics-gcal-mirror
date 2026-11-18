@@ -2,10 +2,12 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
 import yaml
+from dotenv import dotenv_values
 
 
 class ConfigError(Exception):
@@ -22,7 +24,7 @@ class Config:
     """Empty when uptime alerts are off."""
 
 
-_DEFAULTS: dict[str, Any] = {"interval_minutes": 5, "dry_run": False}
+_DEFAULTS: dict[str, Any] = {"interval_minutes": 5, "dry_run": False, "env_file": None}
 
 
 def load_config(path: Path, env: Mapping[str, str]) -> Config:
@@ -46,6 +48,12 @@ def load_config(path: Path, env: Mapping[str, str]) -> Config:
     dry_run = options["dry_run"]
     if not isinstance(dry_run, bool):
         raise ConfigError("dry_run must be true or false")
+    env_file = options["env_file"]
+    if env_file is not None:
+        if not isinstance(env_file, str) or not env_file.strip():
+            raise ConfigError("env_file must be the path to a .env file")
+        # The environment wins, so a variable can still be overridden for one run.
+        env = {**_read_env_file(path.parent / Path(env_file).expanduser()), **env}
 
     return Config(
         interval_minutes=interval,
@@ -54,6 +62,14 @@ def load_config(path: Path, env: Mapping[str, str]) -> Config:
         calendar_id=_required(env, "GOOGLE_CALENDAR_ID"),
         healthchecks_url=env.get("HEALTHCHECKS_PING_URL", "").strip(),
     )
+
+
+def _read_env_file(path: Path) -> dict[str, str]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ConfigError(f"Can't read env_file {path}: {error.strerror}") from error
+    return {k: v for k, v in dotenv_values(stream=StringIO(text)).items() if v is not None}
 
 
 def _required(env: Mapping[str, str], name: str) -> str:

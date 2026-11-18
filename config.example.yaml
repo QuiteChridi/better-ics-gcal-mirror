@@ -11,3 +11,11 @@ interval_minutes: 5
 # real calendar, then set it to false. A change affects nothing that is
 # already mirrored.
 dry_run: true
+
+# Optional: read the .env settings from this file, for example one kept
+# outside the working directory. A relative path is relative to this file's
+# folder; variables already set in the environment win over the file. Leave it
+# unset under Docker Compose, which passes .env to the container itself. Moving
+# the file affects nothing that is already mirrored; its values do, as
+# .env.example explains.
+# env_file: /home/me/.config/ics-gcal-mirror/.env

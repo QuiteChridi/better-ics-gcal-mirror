@@ -42,6 +42,8 @@ Locally, without Docker:
 uv run python -m ics_gcal_mirror.runner --once   # one cycle, then exit
 ```
 
+Set `env_file` in `config.yaml` so the sync reads `.env` itself, from wherever you keep it.
+
 ## Development
 
 ```sh

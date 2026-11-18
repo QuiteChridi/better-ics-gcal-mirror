@@ -57,3 +57,43 @@ def test_missing_environment_settings_are_rejected(tmp_path: Path, missing: str)
 
     with pytest.raises(ConfigError, match=missing):
         load_config(write(tmp_path, ""), env)
+
+
+def test_the_env_file_is_found_relative_to_the_config(tmp_path: Path) -> None:
+    (tmp_path / "private").mkdir()
+    (tmp_path / "private" / "mirror.env").write_text(
+        "ICS_FEED_URL=https://outlook.example/from-file.ics\nGOOGLE_CALENDAR_ID='file@group'\n"
+    )
+
+    config = load_config(write(tmp_path, "env_file: private/mirror.env"), {})
+
+    assert config.feed_url == "https://outlook.example/from-file.ics"
+    assert config.calendar_id == "file@group"
+
+
+def test_the_env_file_may_live_anywhere(tmp_path: Path) -> None:
+    (tmp_path / "elsewhere").mkdir()
+    env_file = tmp_path / "elsewhere" / ".env"
+    env_file.write_text("ICS_FEED_URL=https://x\nGOOGLE_CALENDAR_ID=file@group\n")
+    (tmp_path / "app").mkdir()
+
+    config = load_config(write(tmp_path / "app", f"env_file: {env_file}"), {})
+
+    assert config.calendar_id == "file@group"
+
+
+def test_the_environment_wins_over_the_env_file(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text("ICS_FEED_URL=https://x\nGOOGLE_CALENDAR_ID=file@group\n")
+
+    config = load_config(write(tmp_path, "env_file: .env"), ENV)
+
+    assert config.calendar_id == ENV["GOOGLE_CALENDAR_ID"]
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [("env_file: missing.env", "Can't read env_file"), ("env_file: ''", "env_file must be")],
+)
+def test_an_unusable_env_file_is_rejected(tmp_path: Path, text: str, message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        load_config(write(tmp_path, text), ENV)
