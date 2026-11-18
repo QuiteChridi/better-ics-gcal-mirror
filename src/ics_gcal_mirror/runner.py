@@ -20,14 +20,16 @@ log = logging.getLogger(__name__)
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path("config.yaml"))
-    parser.add_argument("--key-file", default="secrets/service-account.json")
+    parser.add_argument(
+        "--key-file", type=Path, help="the service-account key, instead of key_file in the config"
+    )
     parser.add_argument("--once", action="store_true", help="run one cycle and exit")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     try:
         config = load_config(args.config, os.environ)
-        calendar = _calendar(config, args.key_file)
+        calendar = _calendar(config, args.key_file or config.key_file)
     except (ConfigError, OSError, ValueError) as error:
         log.error("Can't start: %s", error)
         raise SystemExit(2) from None
@@ -62,8 +64,11 @@ def sync_and_report(feed: Feed, calendar: CalendarPort, monitor: Monitor, *, now
     return True
 
 
-def _calendar(config: Config, key_file: str) -> CalendarPort:
-    calendar = GoogleCalendar.from_key_file(key_file, config.calendar_id)
+def _calendar(config: Config, key_file: Path) -> CalendarPort:
+    try:
+        calendar = GoogleCalendar.from_key_file(str(key_file), config.calendar_id)
+    except ValueError as error:
+        raise ConfigError(f"{key_file} isn't a service-account key: {error}") from error
     if config.dry_run:
         log.info("Dry run: planned writes are logged, not made")
         return DryRunCalendar(calendar)

@@ -22,9 +22,16 @@ class Config:
     calendar_id: str
     healthchecks_url: str
     """Empty when uptime alerts are off."""
+    key_file: Path
+    """The Google service-account key."""
 
 
-_DEFAULTS: dict[str, Any] = {"interval_minutes": 5, "dry_run": False, "env_file": None}
+_DEFAULTS: dict[str, Any] = {
+    "interval_minutes": 5,
+    "dry_run": False,
+    "env_file": None,
+    "key_file": "secrets/service-account.json",
+}
 
 
 def load_config(path: Path, env: Mapping[str, str]) -> Config:
@@ -48,12 +55,11 @@ def load_config(path: Path, env: Mapping[str, str]) -> Config:
     dry_run = options["dry_run"]
     if not isinstance(dry_run, bool):
         raise ConfigError("dry_run must be true or false")
-    env_file = options["env_file"]
-    if env_file is not None:
-        if not isinstance(env_file, str) or not env_file.strip():
-            raise ConfigError("env_file must be the path to a .env file")
+    if options["env_file"] is not None:
+        env_file = _path(path, options, "env_file", "a .env file")
         # The environment wins, so a variable can still be overridden for one run.
-        env = {**_read_env_file(path.parent / Path(env_file).expanduser()), **env}
+        env = {**_read_env_file(env_file), **env}
+    key_file = _path(path, options, "key_file", "the service-account key")
 
     return Config(
         interval_minutes=interval,
@@ -61,7 +67,16 @@ def load_config(path: Path, env: Mapping[str, str]) -> Config:
         feed_url=_required(env, "ICS_FEED_URL"),
         calendar_id=_required(env, "GOOGLE_CALENDAR_ID"),
         healthchecks_url=env.get("HEALTHCHECKS_PING_URL", "").strip(),
+        key_file=key_file,
     )
+
+
+def _path(config_path: Path, options: dict[str, Any], name: str, what: str) -> Path:
+    """The option's path; a relative one is relative to the config file's folder."""
+    value = options[name]
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"{name} must be the path to {what}")
+    return config_path.parent / Path(value).expanduser()
 
 
 def _read_env_file(path: Path) -> dict[str, str]:

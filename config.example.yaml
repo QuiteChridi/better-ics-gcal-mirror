@@ -19,3 +19,10 @@ dry_run: true
 # the file affects nothing that is already mirrored; its values do, as
 # .env.example explains.
 # env_file: /home/me/.config/ics-gcal-mirror/.env
+
+# The Google service-account key (see the README). A relative path is relative
+# to this file's folder. Docker Compose ignores it: set the key's location on
+# the host in compose.yaml instead. Moving the key affects nothing that is
+# already mirrored; a key of another service account only works once the
+# mirror calendar is shared with that account too.
+key_file: secrets/service-account.json

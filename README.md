@@ -17,7 +17,7 @@ The sync keeps no database: the mirror calendar is its only state (see `docs/adr
 
 1. **Publish the Outlook calendar.** Outlook on the web -> Settings -> Calendar -> Shared calendars -> Publish a calendar. Choose your calendar and "Can view all details", then copy the **ICS** link.
 2. **Create the mirror calendar.** In Google Calendar, create a new calendar (for example "Work") that only the sync will fill. Set its default notifications the way you want them for new events.
-3. **Create a service account.** In the Google Cloud console: create a project, enable the Google Calendar API, create a service account, and add a JSON key to it. Save the key as `secrets/service-account.json`.
+3. **Create a service account.** In the Google Cloud console: create a project, enable the Google Calendar API, create a service account, and add a JSON key to it. Save the key as `secrets/service-account.json`, or elsewhere and set `key_file` in `config.yaml`.
 4. **Share the mirror calendar with the service account.** Google Calendar -> Settings -> the mirror calendar -> "Share with specific people" -> add the service account's email with "Make changes to events".
 5. **Configure.** Copy `.env.example` to `.env` and `config.example.yaml` to `config.yaml`, and fill them in. Every option is explained in those files.
 6. **Run once with dry run on** (the example config's default) and check the log for the planned writes, then set `dry_run: false`.
@@ -42,7 +42,7 @@ Locally, without Docker:
 uv run python -m ics_gcal_mirror.runner --once   # one cycle, then exit
 ```
 
-Set `env_file` in `config.yaml` so the sync reads `.env` itself, from wherever you keep it.
+Set `env_file` in `config.yaml` so the sync reads `.env` itself, from wherever you keep it. `key_file` likewise points at the service-account key.
 
 ## Development
 
