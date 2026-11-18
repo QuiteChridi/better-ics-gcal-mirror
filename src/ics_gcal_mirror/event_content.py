@@ -138,9 +138,16 @@ def new_event(feed_event: FeedEvent) -> Event:
     return body
 
 
-def changes(current: MirroredEvent, desired: FeedOwnedFields, feed_part: str) -> Event:
+def changes(
+    current: MirroredEvent,
+    desired: FeedOwnedFields,
+    feed_part: str,
+    *,
+    notes_from: str | None = None,
+) -> Event:
     """A patch with the feed-owned fields that differ from the desired ones; empty if none.
-    Personal fields are never part of it; the notes in the description are kept."""
+    Personal fields are never part of it; the notes in the description are kept: those of
+    `notes_from`, a description read earlier, or else of the current one."""
     have = current.fields
     differing = {
         name
@@ -152,14 +159,34 @@ def changes(current: MirroredEvent, desired: FeedOwnedFields, feed_part: str) ->
     if differing & {"start", "end", "time_zone"}:
         differing |= {"start", "end", "time_zone"}  # Google wants both ends in the same form
     body = _body(desired, differing)
+    notes_source = current.description if notes_from is None else notes_from
     wanted = notes.description(
         feed_part,
-        notes.notes_of(current.description),
-        html_mode=notes.is_html(current.description),
+        notes.notes_of(notes_source),
+        html_mode=notes.is_html(notes_source),
     )
     if not notes.same_description(current.description, wanted):
         body["description"] = wanted
     return body
+
+
+def after_series_patch(occurrence: MirroredEvent, series_patch: Event) -> MirroredEvent:
+    """A changed occurrence as Google has it once its series is patched without changing its
+    shape (rule, start, end): Google copies each patched field onto every changed occurrence,
+    overwriting the occurrence's own value (docs/probes.md)."""
+    have = occurrence.fields
+    return replace(
+        occurrence,
+        fields=replace(
+            have,
+            title=series_patch.get("summary", have.title),
+            location=series_patch.get("location", have.location),
+            status=series_patch.get("status", have.status),
+            transparency=series_patch.get("transparency", have.transparency),
+            visibility=series_patch.get("visibility", have.visibility),
+        ),
+        description=series_patch.get("description", occurrence.description),
+    )
 
 
 def write_time(when: When, time_zone: str | None) -> EventDateTime:

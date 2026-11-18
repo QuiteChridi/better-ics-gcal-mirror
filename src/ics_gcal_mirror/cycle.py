@@ -8,6 +8,7 @@ from ics_gcal_mirror import notes
 from ics_gcal_mirror.event_content import (
     Mirror,
     MirroredEvent,
+    after_series_patch,
     changes,
     desired_fields,
     new_event,
@@ -69,17 +70,18 @@ def _sync_event(
 ) -> None:
     current = mirror.by_feed_id.get(feed_event.feed_id)
     if current is None:
-        created = calendar.insert(new_event(feed_event))
+        body = new_event(feed_event)
+        created = calendar.insert(body)
         log.info("Created %r on %s", feed_event.title, feed_event.start.isoformat())
         report.created += 1
-        series_id, reshaped = created.get("id", ""), True
+        series_id = created.get("id", "")
     else:
         body = changes(current, desired_fields(feed_event), notes.feed_part(feed_event))
         _patch(calendar, report, current.event_id, body, repr(feed_event.title))
-        series_id, reshaped = current.event_id, bool(_SERIES_SHAPE & set(body))
+        series_id = current.event_id
     if feed_event.recurrence:
         listed = mirror.changed_occurrences.get(series_id, {})
-        _sync_occurrences(calendar, feed_event, series_id, listed, reshaped, report)
+        _sync_occurrences(calendar, feed_event, series_id, listed, body, report)
 
 
 def _sync_occurrences(
@@ -87,14 +89,20 @@ def _sync_occurrences(
     series: FeedEvent,
     series_id: str,
     listed: dict[When, MirroredEvent],
-    reshaped: bool,
+    series_patch: Event,
     report: CycleReport,
 ) -> None:
     """Brings each occurrence that is changed in the feed, or changed in Google, in line with
-    the feed. Occurrences listed before the series was reshaped this cycle are read again."""
+    the feed, after the series was created or patched with `series_patch` this cycle.
+
+    That patch reached the occurrences Google lists as changed (see after_series_patch), so
+    they are compared as they are now: read again when the series' shape changed, which may
+    have dropped them. Their notes are taken from the listing, read before the patch."""
     changed = {occurrence.original_start: occurrence.event for occurrence in series.changed}
+    reshaped = bool(_SERIES_SHAPE & set(series_patch))
     for original_start in changed.keys() | listed.keys():
-        current = None if reshaped else listed.get(original_start)
+        before = listed.get(original_start)
+        current = None if reshaped or before is None else after_series_patch(before, series_patch)
         if current is None:
             raw = calendar.occurrence(series_id, write_time(original_start, series.time_zone))
             if raw is None:
@@ -111,7 +119,8 @@ def _sync_occurrences(
         else:
             desired = occurrence_fields(series, original_start)
             feed_part = notes.feed_part(series)
-        body = changes(current, desired, feed_part)
+        notes_from = None if before is None else before.description
+        body = changes(current, desired, feed_part, notes_from=notes_from)
         what = f"{desired.title!r} on {original_start.isoformat()}"
         _patch(calendar, report, current.event_id, body, what)
 

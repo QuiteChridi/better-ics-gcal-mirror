@@ -14,10 +14,13 @@ The fake calendar behaves like Google Calendar API v3 where the sync can tell:
   occurrence that is listed on its own, with `recurringEventId` and
   `originalStartTime`, as a full copy that doesn't follow later changes to the
   series. Deleting the series deletes its changed occurrences.
+- Patching a series copies each patched field onto every changed occurrence,
+  overwriting the occurrence's own value; fields left out of the patch keep it.
+  Measured for title, description and color; assumed for the other fields
+  except the series' shape (rule, start, end).
 - When a series' rule or time changes, its changed occurrences survive while
   the new rule still produces their original start, and are dropped otherwise.
-  This is assumed from the API docs until `scripts/probe_google.py series` has
-  measured it (docs/probes.md).
+  (Both measured by `scripts/probe_google.py series`, docs/probes.md.)
 """
 
 import copy
@@ -77,8 +80,10 @@ class FakeCalendar:
             else:
                 event[key] = value
         _normalize(event)
-        if "recurrence" in event and {"recurrence", "start"} & set(changes):
-            self._drop_occurrences_the_rule_no_longer_produces(event_id)
+        if "recurrence" in event:
+            self._copy_onto_changed_occurrences(event_id, changes)
+            if {"recurrence", "start"} & set(changes):
+                self._drop_occurrences_the_rule_no_longer_produces(event_id)
         return cast(Event, copy.deepcopy(event))
 
     def delete(self, event_id: str) -> None:
@@ -157,11 +162,22 @@ class FakeCalendar:
             raise KeyError(occurrence_id)
         self.events[occurrence_id] = _occurrence_of(series, original)
 
+    def _copy_onto_changed_occurrences(self, series_id: str, changes: Resource) -> None:
+        copied = {k: v for k, v in changes.items() if k not in _SERIES_SHAPE}
+        for changed in self._changed_occurrences(series_id):
+            changed.update(copy.deepcopy(copied))
+            _normalize(changed)
+
     def _drop_occurrences_the_rule_no_longer_produces(self, series_id: str) -> None:
         series = self.events[series_id]
         for changed in self._changed_occurrences(series_id):
             if not _produces(series, _when(changed["originalStartTime"])):
                 del self.events[changed["id"]]
+
+
+_SERIES_SHAPE = {"recurrence", "start", "end", "extendedProperties"}
+"""Not copied onto changed occurrences: the shape is the series' own, and
+extendedProperties merge, so a patch never changes the occurrences' feed ID."""
 
 
 def _occurrence_of(series: Resource, original_start: When) -> Resource:

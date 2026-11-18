@@ -141,6 +141,106 @@ def test_personal_fields_on_one_occurrence_stay_while_it_exists() -> None:
     assert occurrence["description"] == "Agenda\n\n--- my notes ---\nonly this week"
 
 
+def annotate_occurrence(cal: FakeCalendar, original_start: str, notes: str) -> None:
+    instance = cal.occurrence_at(series_id(cal), berlin(original_start))
+    assert instance is not None
+    description = instance.get("description", "")
+    cal.user_edit(instance["id"], {"colorId": "5", "description": f"{description}\n{notes}"})
+
+
+def test_notes_on_one_occurrence_stay_when_the_series_description_changes() -> None:
+    """Google copies a patched series description onto its changed occurrences."""
+    cal = FakeCalendar()
+    sync(cal, series())
+    annotate_occurrence(cal, "2027-01-18 10:00", "only this week")
+
+    sync(
+        cal,
+        vevent(
+            "s",
+            "Weekly",
+            "2027-01-04 10:00",
+            "2027-01-04 10:30",
+            description="New agenda",
+            extra=RULE,
+        ),
+    )
+
+    occurrence = cal.occurrence_at(series_id(cal), berlin("2027-01-18 10:00"))
+    assert occurrence is not None
+    assert occurrence["description"] == "New agenda\n\n--- my notes ---\nonly this week"
+    assert occurrence["colorId"] == "5"
+
+
+def test_notes_on_one_occurrence_stay_when_the_rule_and_description_change_together() -> None:
+    cal = FakeCalendar()
+    sync(cal, series())
+    annotate_occurrence(cal, "2027-01-18 10:00", "only this week")
+
+    longer = "RRULE:FREQ=WEEKLY;UNTIL=20270401T080000Z;INTERVAL=1;BYDAY=MO;WKST=SU"
+    sync(
+        cal,
+        vevent(
+            "s",
+            "Weekly",
+            "2027-01-04 10:00",
+            "2027-01-04 10:30",
+            description="New agenda",
+            extra=longer,
+        ),
+    )
+
+    occurrence = cal.occurrence_at(series_id(cal), berlin("2027-01-18 10:00"))
+    assert occurrence is not None
+    assert occurrence["description"] == "New agenda\n\n--- my notes ---\nonly this week"
+
+
+def test_an_occurrence_changed_in_the_feed_keeps_its_own_fields_when_the_series_changes() -> None:
+    cal = FakeCalendar()
+    special = changed(
+        "2027-01-18 10:00",
+        "Special",
+        "2027-01-18 10:00",
+        "2027-01-18 10:30",
+        extra="DESCRIPTION:Special agenda",
+    )
+    sync(cal, series(), special)
+    annotate_occurrence(cal, "2027-01-18 10:00", "mine")
+
+    report = sync(
+        cal,
+        vevent(
+            "s",
+            "Weekly sync",
+            "2027-01-04 10:00",
+            "2027-01-04 10:30",
+            description="New agenda",
+            extra=RULE,
+        ),
+        special,
+    )
+    writes = cal.writes
+    again = sync(
+        cal,
+        vevent(
+            "s",
+            "Weekly sync",
+            "2027-01-04 10:00",
+            "2027-01-04 10:30",
+            description="New agenda",
+            extra=RULE,
+        ),
+        special,
+    )
+
+    occurrence = cal.occurrence_at(series_id(cal), berlin("2027-01-18 10:00"))
+    assert occurrence is not None
+    assert occurrence["summary"] == "Special"
+    assert occurrence["description"] == "Special agenda\n\n--- my notes ---\nmine"
+    assert report.updated == 2, "the series, then the occurrence Google overwrote"
+    assert (again.updated, cal.writes) == (0, writes)
+
+
 def test_the_description_rules_apply_to_changed_occurrences() -> None:
     cal = FakeCalendar()
     sync(

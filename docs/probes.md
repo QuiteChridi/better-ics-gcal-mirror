@@ -33,7 +33,7 @@ Measured behavior of the real Outlook feed and Google Calendar (`scripts/run_pro
 | start and end moved to another time | `cancelled`, with its fields; a plain occurrence at the new time takes its place |
 | EXDATE of the occurrence itself | `cancelled` |
 
-So **Google copies each patched field onto every changed occurrence**, overwriting the occurrence's own value, and leaves the other fields alone. A changed occurrence survives a change of rule or time while the series still produces its original start, and is dropped otherwise.
+So **Google copies each patched field onto every changed occurrence**, overwriting the occurrence's own value, and leaves the other fields alone. A changed occurrence survives a change of rule or time while the series still produces its original start, and is dropped otherwise. The sync therefore compares changed occurrences as Google has them after a series patch, patches back what they should have, and takes their notes from before the patch (`after_series_patch` in `event_content.py`, `tests/test_series.py`). The fake (`tests/fakes.py`) copies fields the same way; for location, status, transparency and visibility that is assumed from the measured title, description and color.
 
 A first run, which patched one series several times in a row, also showed the occurrence's description gone after only a color patch. The run with a fresh series per patch didn't repeat that, so it is taken to be an artifact of the first probe.
 
