@@ -85,11 +85,15 @@ def _meaning(lines: tuple[str, ...]) -> frozenset[tuple[str, frozenset[object]]]
     key: set[tuple[str, frozenset[object]]] = set()
     for line in lines:
         head, _, value = line.partition(":")
-        name, *params = head.upper().split(";")
+        name, *params = head.split(";")
+        name = name.upper()
         if name in {"RRULE", "EXRULE"}:
             key.add((name, frozenset(part.upper() for part in value.split(";") if part)))
         else:
-            tzid = next((p.split("=", 1)[1] for p in params if p.startswith("TZID=")), None)
+            # Parameter names are case-insensitive, but a TZID's value is a zone key.
+            tzid = next(
+                (v for k, _, v in (p.partition("=") for p in params) if k.upper() == "TZID"), None
+            )
             key.add((name, frozenset(_moment(v, tzid) for v in value.split(",") if v)))
     return frozenset(key)
 

@@ -383,6 +383,21 @@ def test_the_rule_written_in_another_order_causes_no_writes() -> None:
     assert cal.writes == writes
 
 
+def test_excluded_dates_google_gives_in_a_named_zone_cause_no_writes() -> None:
+    """Google may give back an EXDATE in the series' zone, not in UTC as the sync wrote it."""
+    cal = FakeCalendar()
+    cancelled = series(extra="EXDATE;TZID=W. Europe Standard Time:20270111T100000")
+    sync(cal, cancelled)
+    cal.user_edit(
+        series_id(cal), {"recurrence": [RULE, "EXDATE;TZID=Europe/Berlin:20270111T100000"]}
+    )
+    writes = cal.writes
+
+    sync(cal, cancelled)
+
+    assert cal.writes == writes
+
+
 def test_a_dry_run_of_a_new_series_with_changed_occurrences_writes_nothing() -> None:
     cal = FakeCalendar()
 
