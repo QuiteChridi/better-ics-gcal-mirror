@@ -7,7 +7,6 @@ from fakes import FakeCalendar, StaticFeed
 from helpers import NOW, at, sync
 from ics import calendar, vevent
 from ics_gcal_mirror.cycle import run_cycle
-from ics_gcal_mirror.dry_run import DryRunCalendar
 
 BERLIN = ZoneInfo("Europe/Berlin")
 RULE = "RRULE:FREQ=WEEKLY;UNTIL=20270301T090000Z;INTERVAL=1;BYDAY=MO;WKST=SU"
@@ -408,8 +407,9 @@ def test_a_dry_run_of_a_new_series_with_changed_occurrences_writes_nothing() -> 
                 changed("2027-01-18 10:00", "Moved", "2027-01-19 11:00", "2027-01-19 12:00"),
             )
         ),
-        DryRunCalendar(cal),
+        cal,
         now=NOW,
+        dry_run=True,
     )
 
     assert cal.writes == 0

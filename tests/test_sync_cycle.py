@@ -7,7 +7,6 @@ import pytest
 from fakes import FakeCalendar, Resource, StaticFeed
 from ics import calendar, vevent
 from ics_gcal_mirror.cycle import run_cycle
-from ics_gcal_mirror.dry_run import DryRunCalendar
 
 VIENNA = ZoneInfo("Europe/Vienna")
 NOW = datetime(2026, 11, 17, 9, 0, tzinfo=VIENNA)
@@ -165,13 +164,17 @@ def test_dry_run_logs_every_planned_write_and_makes_none(caplog: pytest.LogCaptu
                 vevent("uid-3", "Review", "2026-11-22 10:00", "2026-11-22 11:00"),
             )
         ),
-        DryRunCalendar(cal),
+        cal,
         now=NOW,
+        dry_run=True,
     )
 
     assert cal.writes == writes
     assert cal.by_feed_id("uid-1")["summary"] == "Standup"
-    log = caplog.text
-    assert "Would create" in log and "Review" in log
-    assert "Would update" in log and "Daily" in log
-    assert "Would delete" in log and "Planning" in log
+    # Nothing reads as if it had been written, and an update shows its new values.
+    assert [record.getMessage() for record in caplog.records] == [
+        "Would update 'Daily': location='', summary='Daily'",
+        "Would create 'Review' on 2026-11-22T10:00:00+01:00",
+        "Would delete 'Planning': it left the feed",
+        "Dry run done: would create 1, update 1, delete 1; 0 untranslatable",
+    ]

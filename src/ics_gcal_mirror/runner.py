@@ -9,7 +9,6 @@ from pathlib import Path
 
 from ics_gcal_mirror.config import ConfigError, load_config
 from ics_gcal_mirror.cycle import run_cycle
-from ics_gcal_mirror.dry_run import DryRunCalendar
 from ics_gcal_mirror.feed import Feed, FeedError, HttpFeed
 from ics_gcal_mirror.google_calendar import CalendarPort, GoogleCalendar
 from ics_gcal_mirror.healthchecks import Healthchecks, Monitor, NoMonitor
@@ -36,26 +35,29 @@ def main(argv: list[str] | None = None) -> None:
     try:
         config = load_config(args.config, os.environ)
         calendar = _calendar(args.key_file or config.key_file, config.calendar_id)
-        if args.dry_run or config.dry_run:
-            log.info("Dry run: planned writes are logged, not made")
-            calendar = DryRunCalendar(calendar)
     except (ConfigError, OSError, ValueError) as error:
         log.error("Can't start: %s", error)
         raise SystemExit(2) from None
     feed = HttpFeed(config.feed_url)
     pings = config.healthchecks_url and not args.dry_run
     monitor = Healthchecks(config.healthchecks_url) if pings else NoMonitor()
+    dry_run = args.dry_run or config.dry_run
+    if dry_run:
+        log.info("Dry run: planned writes are logged, not made")
     while True:
-        succeeded = sync_and_report(feed, calendar, monitor, now=datetime.now(UTC))
+        now = datetime.now(UTC)
+        succeeded = sync_and_report(feed, calendar, monitor, now=now, dry_run=dry_run)
         if args.once:
             raise SystemExit(0 if succeeded else 1)
         time.sleep(config.interval_minutes * 60)
 
 
-def sync_and_report(feed: Feed, calendar: CalendarPort, monitor: Monitor, *, now: datetime) -> bool:
+def sync_and_report(
+    feed: Feed, calendar: CalendarPort, monitor: Monitor, *, now: datetime, dry_run: bool = False
+) -> bool:
     """Runs one cycle and reports its outcome. Never raises, so the service keeps running."""
     try:
-        report = run_cycle(feed, calendar, now=now)
+        report = run_cycle(feed, calendar, now=now, dry_run=dry_run)
     except FeedError as error:
         log.error("Sync cycle failed: %s", error)
         monitor.failure(str(error))
