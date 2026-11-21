@@ -7,7 +7,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ics_gcal_mirror.config import Config, ConfigError, load_config
+from ics_gcal_mirror.config import ConfigError, load_config
 from ics_gcal_mirror.cycle import run_cycle
 from ics_gcal_mirror.dry_run import DryRunCalendar
 from ics_gcal_mirror.feed import Feed, FeedError, HttpFeed
@@ -24,17 +24,27 @@ def main(argv: list[str] | None = None) -> None:
         "--key-file", type=Path, help="the service-account key, instead of key_file in the config"
     )
     parser.add_argument("--once", action="store_true", help="run one cycle and exit")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="log planned writes instead of making them, whatever the config says, and don't "
+        "ping healthchecks.io, so the deployed sync's checks aren't affected",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
     try:
         config = load_config(args.config, os.environ)
-        calendar = _calendar(config, args.key_file or config.key_file)
+        calendar = _calendar(args.key_file or config.key_file, config.calendar_id)
+        if args.dry_run or config.dry_run:
+            log.info("Dry run: planned writes are logged, not made")
+            calendar = DryRunCalendar(calendar)
     except (ConfigError, OSError, ValueError) as error:
         log.error("Can't start: %s", error)
         raise SystemExit(2) from None
     feed = HttpFeed(config.feed_url)
-    monitor = Healthchecks(config.healthchecks_url) if config.healthchecks_url else NoMonitor()
+    pings = config.healthchecks_url and not args.dry_run
+    monitor = Healthchecks(config.healthchecks_url) if pings else NoMonitor()
     while True:
         succeeded = sync_and_report(feed, calendar, monitor, now=datetime.now(UTC))
         if args.once:
@@ -64,15 +74,11 @@ def sync_and_report(feed: Feed, calendar: CalendarPort, monitor: Monitor, *, now
     return True
 
 
-def _calendar(config: Config, key_file: Path) -> CalendarPort:
+def _calendar(key_file: Path, calendar_id: str) -> CalendarPort:
     try:
-        calendar = GoogleCalendar.from_key_file(str(key_file), config.calendar_id)
+        return GoogleCalendar.from_key_file(str(key_file), calendar_id)
     except ValueError as error:
         raise ConfigError(f"{key_file} isn't a service-account key: {error}") from error
-    if config.dry_run:
-        log.info("Dry run: planned writes are logged, not made")
-        return DryRunCalendar(calendar)
-    return calendar
 
 
 if __name__ == "__main__":

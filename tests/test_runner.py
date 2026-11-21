@@ -1,12 +1,15 @@
 """What one run of the service reports to healthchecks.io."""
 
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import pytest
 import requests
 
 from fakes import FakeCalendar, StaticFeed
 from ics import calendar, vevent
+from ics_gcal_mirror import runner
 from ics_gcal_mirror.google_calendar import Event
 from ics_gcal_mirror.runner import sync_and_report
 
@@ -64,3 +67,30 @@ def test_untranslatable_feed_events_report_failure_after_the_rest_synced() -> No
 
     assert monitor.pings == ["failure: Can't mirror 1 feed event(s): (no UID) 'Mystery'"]
     assert len(cal.mirrored()) == 1
+
+
+def test_a_dry_run_writes_nothing_and_pings_nobody(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Even when the config says otherwise, so a local dry run can't hide that the deployed
+    sync is down."""
+    config = tmp_path / "config.yaml"
+    config.write_text("dry_run: false\n", encoding="utf-8")
+    for name, value in {
+        "ICS_FEED_URL": "https://outlook.example/calendar.ics",
+        "GOOGLE_CALENDAR_ID": "mirror@group.calendar.google.com",
+        "HEALTHCHECKS_PING_URL": "https://hc-ping.example/check",
+    }.items():
+        monkeypatch.setenv(name, value)
+    cal = FakeCalendar()
+    monkeypatch.setattr(runner.GoogleCalendar, "from_key_file", lambda *_: cal)
+    monkeypatch.setattr(runner, "HttpFeed", lambda _: StaticFeed(calendar(STANDUP)))
+    pinged: list[str] = []
+    monkeypatch.setattr(runner, "Healthchecks", lambda url: pinged.append(url))
+
+    with pytest.raises(SystemExit) as exit_:
+        runner.main(["--config", str(config), "--once", "--dry-run"])
+
+    assert exit_.value.code == 0
+    assert cal.writes == 0
+    assert pinged == []

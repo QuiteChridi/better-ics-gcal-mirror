@@ -40,6 +40,7 @@ Locally, without Docker:
 
 ```sh
 uv run python -m ics_gcal_mirror.runner --once   # one cycle, then exit
+just dry-run   # one cycle that only logs the writes it would make, and doesn't ping healthchecks.io
 ```
 
 Set `env_file` in `config.yaml` so the sync reads `.env` itself, from wherever you keep it. `key_file` likewise points at the service-account key.
