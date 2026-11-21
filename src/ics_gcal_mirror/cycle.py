@@ -19,6 +19,7 @@ from ics_gcal_mirror.event_content import (
 )
 from ics_gcal_mirror.feed import Feed, FeedError, FeedEvent, When, parse_feed
 from ics_gcal_mirror.google_calendar import CalendarPort, Event
+from ics_gcal_mirror.recurrence import produces
 
 log = logging.getLogger(__name__)
 
@@ -81,7 +82,8 @@ def _sync_event(
         series_id = current.event_id
     if feed_event.recurrence:
         listed = mirror.changed_occurrences.get(series_id, {})
-        _sync_occurrences(calendar, feed_event, series_id, listed, body, report)
+        cancelled = mirror.cancelled_occurrences.get(series_id, set())
+        _sync_occurrences(calendar, feed_event, series_id, listed, cancelled, body, report)
 
 
 def _sync_occurrences(
@@ -89,23 +91,35 @@ def _sync_occurrences(
     series: FeedEvent,
     series_id: str,
     listed: dict[When, MirroredEvent],
+    cancelled: set[When],
     series_patch: Event,
     report: CycleReport,
 ) -> None:
-    """Brings each occurrence that is changed in the feed, or changed in Google, in line with
-    the feed, after the series was created or patched with `series_patch` this cycle.
+    """Brings each occurrence that is changed in the feed, changed in Google, or cancelled in
+    Google, in line with the feed, after the series was created or patched with
+    `series_patch` this cycle.
+
+    The feed decides which occurrences exist: one that Google has as cancelled although the
+    series' rule in the feed produces it, such as one the user deleted, is restored with its
+    own color and notes. One the rule doesn't produce stays as it is.
 
     That patch reached the occurrences Google lists as changed (see after_series_patch), so
     they are compared as they are now: read again when the series' shape changed, which may
     have dropped them. Their notes are taken from the listing, read before the patch."""
     changed = {occurrence.original_start: occurrence.event for occurrence in series.changed}
     reshaped = bool(_SERIES_SHAPE & set(series_patch))
-    for original_start in changed.keys() | listed.keys():
+
+    def produced(original_start: When) -> bool:
+        return produces(series.recurrence, series.start, series.time_zone, original_start)
+
+    restorable = {start for start in cancelled if produced(start)}
+    for original_start in changed.keys() | listed.keys() | restorable:
         before = listed.get(original_start)
         current = None if reshaped or before is None else after_series_patch(before, series_patch)
         if current is None:
             raw = calendar.occurrence(series_id, write_time(original_start, series.time_zone))
-            if raw is None:
+            is_cancelled = raw is not None and raw.get("status") == "cancelled"
+            if raw is None or (is_cancelled and not produced(original_start)):
                 if original_start in changed:
                     label = f"{series.feed_id} (occurrence {original_start.isoformat()})"
                     log.warning("Can't mirror %s: the series has no such occurrence", label)

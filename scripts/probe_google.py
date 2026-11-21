@@ -9,6 +9,7 @@ or the one --key-file gives. scripts/run_probes.sh runs all probes.
     uv run python scripts/probe_google.py series
     uv run python scripts/probe_google.py description
     uv run python scripts/probe_google.py insert-id
+    uv run python scripts/probe_google.py deleted-occurrence
 
 `series`: does a single occurrence keep its own color and description when
 the series is patched? Once for each kind of patch, each on a fresh series.
@@ -19,6 +20,12 @@ the mobile app, and prints the stored description exactly.
 
 `insert-id`: what does Google answer when an event is inserted a second time
 under the id the sync chose for it, as a retry after a lost response does?
+
+`deleted-occurrence`: what is left of an occurrence the user deletes in the
+web app, how do the sync's list and instances calls show it, and does patching
+it back to confirmed restore it, with its own color and description? It
+creates a series, waits while you delete two occurrences in the web app (one
+plain, one with its own color and description), and prints what Google has.
 """
 
 import argparse
@@ -161,11 +168,58 @@ def probe_insert_id(cal: Calendar) -> None:
         cal.call("DELETE", f"/{event_id}")
 
 
+def probe_deleted_occurrence(cal: Calendar) -> None:
+    series = cal.call(
+        "POST",
+        json={
+            "summary": "Probe deleted occurrence",
+            "description": "Feed part",
+            "start": SERIES_START,
+            "end": SERIES_END,
+            "recurrence": [SERIES_RULE],
+            "extendedProperties": {"private": {"probe": "deleted-occurrence"}},
+        },
+    )
+    try:
+        plain, changed = cal.instances(series["id"])[1:3]
+        cal.call(
+            "PATCH",
+            f"/{changed['id']}",
+            json={"colorId": "5", "description": "Feed part\n\noccurrence note"},
+        )
+        input(
+            "In the web app, open 'Probe deleted occurrence' on 2027-01-11 and on 2027-01-18 "
+            "(the one with its own color) and delete each, choosing 'This event'. Then press "
+            "Enter here..."
+        )
+        for show_deleted in ("false", "true"):
+            print(f"\nevents.list, singleEvents=false, showDeleted={show_deleted}:")
+            params = {"singleEvents": "false", "showDeleted": show_deleted, "maxResults": "2500"}
+            for item in cal.call("GET", params=params)["items"]:
+                if series["id"] in (item["id"], item.get("recurringEventId")):
+                    print("   ", json.dumps(item, ensure_ascii=False))
+        for label, instance in (("plain", plain), ("changed", changed)):
+            original = instance["originalStartTime"]["dateTime"]
+            for show_deleted in ("false", "true"):
+                params = {"originalStart": original, "showDeleted": show_deleted}
+                items = cal.call("GET", f"/{series['id']}/instances", params=params)["items"]
+                print(f"\ninstances of the {label} one, showDeleted={show_deleted}: {items}")
+            restored = cal.call("PATCH", f"/{instance['id']}", json={"status": "confirmed"})
+            print(f"\n{label} one after PATCH status=confirmed:")
+            print("   ", json.dumps(restored, ensure_ascii=False))
+        print("\ninstances after restoring:")
+        for instance in cal.instances(series["id"]):
+            show("   ", instance)
+    finally:
+        cal.call("DELETE", f"/{series['id']}")
+
+
 def main() -> None:
     probes = {
         "series": probe_series,
         "description": probe_description,
         "insert-id": probe_insert_id,
+        "deleted-occurrence": probe_deleted_occurrence,
     }
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("probe", choices=probes)

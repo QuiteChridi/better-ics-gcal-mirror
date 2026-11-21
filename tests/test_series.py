@@ -398,3 +398,85 @@ def test_a_dry_run_of_a_new_series_with_changed_occurrences_writes_nothing() -> 
     )
 
     assert cal.writes == 0
+
+
+def test_a_changed_occurrence_deleted_in_google_is_restored_with_its_color_and_notes() -> None:
+    """The feed decides which occurrences exist, as it does for one-off events."""
+    cal = FakeCalendar()
+    moved = changed("2027-01-18 10:00", "Moved", "2027-01-19 11:00", "2027-01-19 12:00")
+    sync(cal, series(), moved)
+    annotate_occurrence(cal, "2027-01-18 10:00", "only this week")
+    cal.user_delete_occurrence(series_id(cal), berlin("2027-01-18 10:00"))
+
+    report = sync(cal, series(), moved)
+
+    assert report.untranslatable == []
+    occurrence = cal.occurrence_at(series_id(cal), berlin("2027-01-18 10:00"))
+    assert occurrence is not None
+    assert occurrence["summary"] == "Moved"
+    assert datetime.fromisoformat(occurrence["start"]["dateTime"]) == berlin("2027-01-19 11:00")
+    assert occurrence["colorId"] == "5"
+    assert occurrence["description"].endswith("only this week")
+
+
+def test_a_plain_occurrence_deleted_in_google_is_restored() -> None:
+    cal = FakeCalendar()
+    sync(cal, series())
+    cal.user_delete_occurrence(series_id(cal), berlin("2027-01-18 10:00"))
+
+    sync(cal, series())
+
+    occurrence = cal.occurrence_at(series_id(cal), berlin("2027-01-18 10:00"))
+    assert occurrence is not None and occurrence["summary"] == "Weekly"
+    writes = cal.writes
+    sync(cal, series())
+    assert cal.writes == writes
+
+
+def test_an_occurrence_deleted_in_google_and_cancelled_in_the_feed_stays_deleted() -> None:
+    cal = FakeCalendar()
+    sync(cal, series())
+    cal.user_delete_occurrence(series_id(cal), berlin("2027-01-18 10:00"))
+    cancelled = series(extra="EXDATE;TZID=W. Europe Standard Time:20270118T100000")
+
+    sync(cal, cancelled)
+
+    assert cal.occurrence_at(series_id(cal), berlin("2027-01-18 10:00")) is None
+    writes = cal.writes
+    sync(cal, cancelled)
+    assert cal.writes == writes
+
+
+def test_a_changed_occurrence_cancelled_in_the_feed_stays_deleted() -> None:
+    """Google keeps it as a cancelled occurrence once the series excludes it."""
+    cal = FakeCalendar()
+    sync(
+        cal, series(), changed("2027-01-18 10:00", "Moved", "2027-01-19 11:00", "2027-01-19 12:00")
+    )
+    cancelled = series(extra="EXDATE;TZID=W. Europe Standard Time:20270118T100000")
+
+    sync(cal, cancelled)
+
+    assert cal.occurrence_at(series_id(cal), berlin("2027-01-18 10:00")) is None
+    writes = cal.writes
+    sync(cal, cancelled)
+    assert cal.writes == writes
+
+
+def test_a_day_of_an_all_day_series_deleted_in_google_is_restored() -> None:
+    cal = FakeCalendar()
+    all_day = """BEGIN:VEVENT
+UID:s
+SUMMARY:Home office
+DTSTART;VALUE=DATE:20270105
+DTEND;VALUE=DATE:20270106
+RRULE:FREQ=WEEKLY;COUNT=4;BYDAY=TU
+EXDATE;VALUE=DATE:20270112
+END:VEVENT"""
+    sync(cal, all_day)
+    cal.user_delete_occurrence(series_id(cal), date(2027, 1, 19))
+
+    sync(cal, all_day)
+
+    assert cal.occurrence_at(series_id(cal), date(2027, 1, 12)) is None
+    assert cal.occurrence_at(series_id(cal), date(2027, 1, 19)) is not None

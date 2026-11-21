@@ -56,8 +56,9 @@ class CalendarPort(Protocol):
         ...
 
     def occurrence(self, series_id: str, original_start: EventDateTime) -> Event | None:
-        """The occurrence of a series at its original start, changed or not; None if the
-        series' rule doesn't produce it."""
+        """The occurrence of a series at its original start, in full: changed or not, and
+        also when it is cancelled (deleted by the user, or no longer produced by the series'
+        rule). None if the series has never had it."""
         ...
 
     def insert(self, body: Event) -> Event: ...
@@ -130,7 +131,7 @@ class GoogleCalendar:
 
     def occurrence(self, series_id: str, original_start: EventDateTime) -> Event | None:
         when = original_start.get("dateTime") or original_start.get("date", "")
-        params = {"originalStart": when, "showDeleted": "false", "maxResults": "1"}
+        params = {"originalStart": when, "showDeleted": "true", "maxResults": "1"}
         response = self._call("GET", f"{self._event_url(series_id)}/instances", params=params)
         items: list[Event] = response.json().get("items", [])
         return items[0] if items else None

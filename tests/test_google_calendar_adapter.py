@@ -156,6 +156,8 @@ def test_an_occurrence_is_looked_up_by_its_original_start() -> None:
     request = session.requests[0]
     assert request["url"] == f"{EVENTS_URL}/s/instances"
     assert request["params"]["originalStart"] == "2027-01-18T10:00:00+01:00"
+    # A deleted occurrence is shown too, so the sync can restore it (docs/probes.md).
+    assert request["params"]["showDeleted"] == "true"
 
 
 def test_an_occurrence_the_rule_does_not_produce_is_none() -> None:

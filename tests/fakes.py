@@ -19,8 +19,16 @@ The fake calendar behaves like Google Calendar API v3 where the sync can tell:
   Measured for title, description and color; assumed for the other fields
   except the series' shape (rule, start, end).
 - When a series' rule or time changes, its changed occurrences survive while
-  the new rule still produces their original start, and are dropped otherwise.
-  (Both measured by `scripts/probe_google.py series`, docs/probes.md.)
+  the new rule still produces their original start, and are cancelled
+  otherwise. (Both measured by `scripts/probe_google.py series`,
+  docs/probes.md.)
+- An occurrence the user deletes is cancelled: listed as a stub with only its
+  id, status, series and original start, and shown in full, extended
+  properties included, by the `instances` call (which the adapter makes with
+  deleted events shown). Patching its status back to confirmed restores it
+  with its own fields. (Measured by `scripts/probe_google.py
+  deleted-occurrence`.) Patching the series is assumed to leave cancelled
+  occurrences alone.
 """
 
 import copy
@@ -57,7 +65,7 @@ class FakeCalendar:
     # --- CalendarPort ---
 
     def list_events(self) -> list[Event]:
-        return [cast(Event, copy.deepcopy(e)) for e in self.events.values()]
+        return [cast(Event, _as_listed(e)) for e in self.events.values()]
 
     def insert(self, body: Event) -> Event:
         self.writes += 1
@@ -105,6 +113,13 @@ class FakeCalendar:
         self.events[event_id].update(copy.deepcopy(body))
         _normalize(self.events[event_id])
 
+    def user_delete_occurrence(self, series_id: str, original_start: When) -> None:
+        """Deletes one occurrence, choosing "This event" in the web app."""
+        occurrence_id = f"{series_id}_{_stamp(original_start)}"
+        if occurrence_id not in self.events:
+            self._materialize(occurrence_id)
+        self.events[occurrence_id]["status"] = "cancelled"
+
     # --- inspection ---
 
     def mirrored(self) -> list[Resource]:
@@ -121,12 +136,16 @@ class FakeCalendar:
         return matches[0]
 
     def occurrence_at(self, series_id: str, original_start: When) -> Resource | None:
-        """The occurrence as Google shows it, changed or not; None if the series has none."""
+        """The occurrence as Google shows it, changed or not; None if the series has none
+        there, or it is cancelled."""
         found = self._occurrence(series_id, original_start)
-        return None if found is None else copy.deepcopy(found)
+        if found is None or found.get("status") == "cancelled":
+            return None
+        return copy.deepcopy(found)
 
     def changed_occurrences(self, series_id: str) -> list[Resource]:
-        return self._changed_occurrences(series_id)
+        """Changed occurrences of the series that aren't cancelled."""
+        return [e for e in self._changed_occurrences(series_id) if e.get("status") != "cancelled"]
 
     # --- internals ---
 
@@ -165,6 +184,8 @@ class FakeCalendar:
     def _copy_onto_changed_occurrences(self, series_id: str, changes: Resource) -> None:
         copied = {k: v for k, v in changes.items() if k not in _SERIES_SHAPE}
         for changed in self._changed_occurrences(series_id):
+            if changed.get("status") == "cancelled":
+                continue
             changed.update(copy.deepcopy(copied))
             _normalize(changed)
 
@@ -172,12 +193,20 @@ class FakeCalendar:
         series = self.events[series_id]
         for changed in self._changed_occurrences(series_id):
             if not _produces(series, _when(changed["originalStartTime"])):
-                del self.events[changed["id"]]
+                changed["status"] = "cancelled"
 
 
 _SERIES_SHAPE = {"recurrence", "start", "end", "extendedProperties"}
 """Not copied onto changed occurrences: the shape is the series' own, and
 extendedProperties merge, so a patch never changes the occurrences' feed ID."""
+
+
+def _as_listed(event: Resource) -> Resource:
+    """An event as the list call shows it: a cancelled occurrence only as a stub."""
+    if event.get("status") == "cancelled" and "recurringEventId" in event:
+        stub = ("id", "status", "recurringEventId", "originalStartTime")
+        return {k: copy.deepcopy(event[k]) for k in stub}
+    return copy.deepcopy(event)
 
 
 def _occurrence_of(series: Resource, original_start: When) -> Resource:

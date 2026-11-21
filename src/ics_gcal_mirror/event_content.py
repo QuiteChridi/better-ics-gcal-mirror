@@ -64,13 +64,25 @@ class Mirror:
         default_factory=dict[str, dict[When, MirroredEvent]]
     )
     """By series event id, then original start."""
+    cancelled_occurrences: dict[str, set[When]] = field(default_factory=dict[str, set[When]])
+    """Original starts of the occurrences Google has as cancelled, by series event id: deleted
+    by the user, or no longer produced by the series' rule. Google lists them only as stubs,
+    without a feed ID (docs/probes.md)."""
 
 
 def read_mirror(events: Iterable[Event]) -> Mirror:
-    """Mirrored events by feed ID, and changed occurrences by series and original start.
-    Events without a feed ID are the user's own and are left out."""
+    """Mirrored events by feed ID, changed occurrences by series and original start, and the
+    cancelled occurrences of each series. Other events without a feed ID are the user's own
+    and are left out."""
     mirror = Mirror()
     for event in events:
+        if event.get("status") == "cancelled" and "recurringEventId" in event:
+            original = _read_time(event.get("originalStartTime", {}))
+            if original is not None:
+                mirror.cancelled_occurrences.setdefault(event["recurringEventId"], set()).add(
+                    original
+                )
+            continue
         feed_id = event.get("extendedProperties", {}).get("private", {}).get(FEED_ID_PROPERTY)
         if feed_id is None:
             continue

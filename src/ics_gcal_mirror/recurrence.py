@@ -27,6 +27,18 @@ def has_upcoming(
     return rule.after(datetime.combine(now.date(), time()) - days) is not None
 
 
+def produces(
+    recurrence: tuple[str, ...], start: When, time_zone: str | None, original_start: When
+) -> bool:
+    """Whether the series' rule, with its excluded dates, has an occurrence at this start."""
+    rule = _rule(recurrence, start, time_zone)
+    if isinstance(original_start, datetime):
+        moment = original_start.astimezone(ZoneInfo(time_zone)) if time_zone else original_start
+    else:
+        moment = datetime.combine(original_start, time())
+    return rule.after(moment, inc=True) == moment
+
+
 def until_now(
     recurrence: tuple[str, ...], start: When, time_zone: str | None, now: datetime
 ) -> tuple[str, ...] | None:

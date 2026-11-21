@@ -37,6 +37,17 @@ So **Google copies each patched field onto every changed occurrence**, overwriti
 
 A first run, which patched one series several times in a row, also showed the occurrence's description gone after only a color patch. The run with a fresh series per patch didn't repeat that, so it is taken to be an artifact of the first probe.
 
+## Google: an occurrence the user deletes
+
+`scripts/probe_google.py deleted-occurrence`, 2026-11-21: on a weekly series, one plain occurrence and one with its own color and description were deleted in the web app ("This event").
+
+- Each becomes a **cancelled occurrence** (`status: cancelled`), also when it was plain before.
+- The sync's list call (`singleEvents=false`, `showDeleted=false`) still lists it, but **only as a stub**: `id`, `status`, `recurringEventId` and `originalStartTime`. No extended properties, so no feed ID.
+- `instances` with `originalStart` returns nothing for it with `showDeleted=false`, and the **whole occurrence** with `showDeleted=true`: its fields, color, description and extended properties as before the deletion.
+- **Patching `status` back to `confirmed` restores it**, with its own color and description.
+
+So the sync looks occurrences up with deleted ones shown, and restores a cancelled occurrence while the series' rule in the feed produces it (`_sync_occurrences` in `cycle.py`, `tests/test_series.py`). An occurrence the rule excludes, such as one cancelled in Outlook or left at the old time of a moved series, is cancelled in Google too and stays so. Whether Google copies a series patch onto a cancelled occurrence isn't measured; the fake assumes it doesn't, and the sync doesn't depend on it.
+
 ## Google: descriptions saved by its clients
 
 `scripts/probe_google.py description`, 2026-11-18, starting from a plain-text description the sync wrote:

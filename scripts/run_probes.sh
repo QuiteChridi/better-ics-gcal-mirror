@@ -5,15 +5,15 @@
 # something in Google Calendar or Outlook and wait for Enter.
 #
 #     scripts/run_probes.sh                       # all of them
-#     scripts/run_probes.sh series description    # some of insert-id, series, description, freshness
+#     scripts/run_probes.sh series description    # some of insert-id, series, description, deleted-occurrence, freshness
 set -uo pipefail
 cd "$(dirname "$0")/.."
 probes=("$@")
-[ ${#probes[@]} -eq 0 ] && probes=(insert-id series description freshness)
+[ ${#probes[@]} -eq 0 ] && probes=(insert-id series description deleted-occurrence freshness)
 for probe in "${probes[@]}"; do
     case "$probe" in
-        insert-id | series | description | freshness) ;;
-        *) echo "Unknown probe: $probe (one of insert-id, series, description, freshness)" >&2; exit 2 ;;
+        insert-id | series | description | deleted-occurrence | freshness) ;;
+        *) echo "Unknown probe: $probe (one of insert-id, series, description, deleted-occurrence, freshness)" >&2; exit 2 ;;
     esac
 done
 mkdir -p .scratch
