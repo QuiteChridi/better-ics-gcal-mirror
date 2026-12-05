@@ -3,6 +3,8 @@ name = "ics-gcal-mirror"
 version = "0.1.0"
 description = "One-way mirror of a published Outlook ICS calendar into a Google calendar"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Christoph Jungmair" }]
 requires-python = ">=3.14"
 dependencies = [

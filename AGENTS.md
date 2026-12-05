@@ -18,4 +18,4 @@ Each option's comment in `config.example.yaml` and `.env.example` states what ch
 
 ### Checks
 
-`uv run ruff check && uv run ruff format --check && uv run pyright && uv run pytest`, the same as CI. There is no docker in the devcontainer; CI builds the image.
+`uv run ruff check && uv run ruff format --check && uv run pyright && uv run pytest`, the same as CI.

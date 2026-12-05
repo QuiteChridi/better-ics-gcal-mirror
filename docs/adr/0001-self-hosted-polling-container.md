@@ -10,4 +10,4 @@ The work Outlook calendar can only be read through its published ICS link. Googl
 ## Considered Options
 
 - **Google Calendar's ICS subscription**: what this project replaces.
-- **Apps Script, serverless functions or GitHub Actions on a schedule**: rejected in favor of a long-running container that restarts on its own and deploys with `git pull && docker compose up -d --build`, the same setup as todoist-gcal-sync.
+- **Apps Script, serverless functions or GitHub Actions on a schedule**: rejected in favor of a long-running container that restarts on its own and deploys with `git pull && docker compose up -d --build`, the same setup as [todoist-gcal-sync](https://github.com/QuiteChridi/todoist-gcal-sync).

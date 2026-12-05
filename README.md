@@ -1,4 +1,4 @@
-# ics-gcal-mirror
+# better-ics-gcal-mirror
 
 Mirrors a published Outlook calendar (its ICS link) into a dedicated Google calendar every few minutes, one-way. Outlook updates the published feed within about a minute of an edit (measured in `docs/probes.md`), so a change reaches Google at most `interval_minutes` plus about a minute later.
 
