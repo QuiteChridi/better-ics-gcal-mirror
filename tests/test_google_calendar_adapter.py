@@ -160,6 +160,21 @@ def test_an_occurrence_is_looked_up_by_its_original_start() -> None:
     assert request["params"]["showDeleted"] == "true"
 
 
+def test_an_occurrence_on_a_later_page_is_found() -> None:
+    # Google may answer with empty pages before the one holding a changed occurrence
+    # (docs/probes.md).
+    session = FakeSession(
+        FakeResponse(200, {"items": [], "nextPageToken": "p2"}),
+        FakeResponse(200, {"items": [], "nextPageToken": "p3"}),
+        FakeResponse(200, {"items": [{"id": "s_20261229T090000Z"}], "nextPageToken": "p4"}),
+    )
+
+    found = calendar(session).occurrence("s", {"dateTime": "2026-12-29T09:00:00+00:00"})
+
+    assert found is not None and found.get("id") == "s_20261229T090000Z"
+    assert [r["params"].get("pageToken") for r in session.requests] == [None, "p2", "p3"]
+
+
 def test_an_occurrence_the_rule_does_not_produce_is_none() -> None:
     session = FakeSession(FakeResponse(200, {"items": []}))
 

@@ -130,11 +130,20 @@ class GoogleCalendar:
             params = {**params, "pageToken": token}
 
     def occurrence(self, series_id: str, original_start: EventDateTime) -> Event | None:
+        """Follows pages: Google may answer with empty pages before the one holding a changed
+        occurrence (docs/probes.md)."""
         when = original_start.get("dateTime") or original_start.get("date", "")
-        params = {"originalStart": when, "showDeleted": "true", "maxResults": "1"}
-        response = self._call("GET", f"{self._event_url(series_id)}/instances", params=params)
-        items: list[Event] = response.json().get("items", [])
-        return items[0] if items else None
+        params = {"originalStart": when, "showDeleted": "true"}
+        url = f"{self._event_url(series_id)}/instances"
+        while True:
+            page = self._call("GET", url, params=params).json()
+            items: list[Event] = page.get("items", [])
+            if items:
+                return items[0]
+            token = page.get("nextPageToken")
+            if not token:
+                return None
+            params = {**params, "pageToken": token}
 
     def insert(self, body: Event) -> Event:
         """Creates the event under an id of its own, so that retrying a request whose response

@@ -24,8 +24,9 @@ under the id the sync chose for it, as a retry after a lost response does?
 `deleted-occurrence`: what is left of an occurrence the user deletes in the
 web app, how do the sync's list and instances calls show it, and does patching
 it back to confirmed restore it, with its own color and description? It
-creates a series, waits while you delete two occurrences in the web app (one
-plain, one with its own color and description), and prints what Google has.
+creates a series, waits while you delete three occurrences in the web app (one
+plain, one with its own color and description, one moved to another time, as
+the sync mirrors an occurrence moved in Outlook), and prints what Google has.
 """
 
 import argparse
@@ -181,24 +182,36 @@ def probe_deleted_occurrence(cal: Calendar) -> None:
         },
     )
     try:
-        plain, changed = cal.instances(series["id"])[1:3]
+        plain, changed, moved = cal.instances(series["id"])[1:4]
         cal.call(
             "PATCH",
             f"/{changed['id']}",
             json={"colorId": "5", "description": "Feed part\n\noccurrence note"},
         )
-        input(
-            "In the web app, open 'Probe deleted occurrence' on 2027-01-11 and on 2027-01-18 "
-            "(the one with its own color) and delete each, choosing 'This event'. Then press "
-            "Enter here..."
+        cal.call(
+            "PATCH",
+            f"/{moved['id']}",
+            json={
+                "start": {"dateTime": "2027-01-26T14:00:00", "timeZone": TZ},
+                "end": {"dateTime": "2027-01-26T14:30:00", "timeZone": TZ},
+                "description": "Feed part\n\nmoved occurrence note",
+            },
         )
+        input(
+            "In the web app, open 'Probe deleted occurrence' on 2027-01-11, on 2027-01-18 "
+            "(the one with its own color) and on Tuesday 2027-01-26 (the moved one) and delete "
+            "each, choosing 'This event'. Then press Enter here..."
+        )
+        print("\ninstances, showDeleted=true, without originalStart:")
+        for instance in cal.instances(series["id"]):
+            show("   ", instance)
         for show_deleted in ("false", "true"):
             print(f"\nevents.list, singleEvents=false, showDeleted={show_deleted}:")
             params = {"singleEvents": "false", "showDeleted": show_deleted, "maxResults": "2500"}
             for item in cal.call("GET", params=params)["items"]:
                 if series["id"] in (item["id"], item.get("recurringEventId")):
                     print("   ", json.dumps(item, ensure_ascii=False))
-        for label, instance in (("plain", plain), ("changed", changed)):
+        for label, instance in (("plain", plain), ("changed", changed), ("moved", moved)):
             original = instance["originalStartTime"]["dateTime"]
             for show_deleted in ("false", "true"):
                 params = {"originalStart": original, "showDeleted": show_deleted}

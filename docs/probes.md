@@ -39,7 +39,7 @@ A first run, which patched one series several times in a row, also showed the oc
 
 ## Google: an occurrence the user deletes
 
-`scripts/probe_google.py deleted-occurrence`, 2026-11-21: on a weekly series, one plain occurrence and one with its own color and description were deleted in the web app ("This event").
+`scripts/probe_google.py deleted-occurrence`, 2026-11-21: on a weekly series, one plain occurrence and one with its own color and description were deleted in the web app ("This event"). Rerun 2026-12-05 with a third occurrence moved to another day and time first: it behaves like the others, and is restored at its moved time with its notes.
 
 - Each becomes a **cancelled occurrence** (`status: cancelled`), also when it was plain before.
 - The sync's list call (`singleEvents=false`, `showDeleted=false`) still lists it, but **only as a stub**: `id`, `status`, `recurringEventId` and `originalStartTime`. No extended properties, so no feed ID.
@@ -47,6 +47,8 @@ A first run, which patched one series several times in a row, also showed the oc
 - **Patching `status` back to `confirmed` restores it**, with its own color and description.
 
 So the sync looks occurrences up with deleted ones shown, and restores a cancelled occurrence while the series' rule in the feed produces it (`_sync_occurrences` in `cycle.py`, `tests/test_series.py`). An occurrence the rule excludes, such as one cancelled in Outlook or left at the old time of a moved series, is cancelled in Google too and stays so. Whether Google copies a series patch onto a cancelled occurrence isn't measured; the fake assumes it doesn't, and the sync doesn't depend on it.
+
+**`instances` with `originalStart` pages through all occurrences of the series and filters each page.** Measured 2026-12-05 on a real mirrored weekly series with seven changed occurrences: with `maxResults=1`, a plain occurrence came on page 1, but a changed one, cancelled or not, only on page 8 or 9, after empty pages that each carry a `nextPageToken`. Without `maxResults` it came on page 1. A lookup that read only the first page found no changed occurrence, so a deleted one was never restored and was reported as untranslatable every cycle. The sync's lookup therefore sends no `maxResults` and follows `nextPageToken` until it finds the occurrence (`occurrence` in `google_calendar.py`).
 
 ## Google: descriptions saved by its clients
 
